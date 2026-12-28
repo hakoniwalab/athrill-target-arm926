@@ -462,6 +462,13 @@ def write_receipt(ctx: BuildContext, install_dir: Path) -> Path:
     return receipt
 
 
+def install_binary(source: Path, destination: Path) -> None:
+    # macOS kills a program that was overwritten in place: its signature belongs to the old contents.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.unlink(missing_ok=True)
+    shutil.copy2(source, destination)
+
+
 def install(ctx: BuildContext, install_dir: Path) -> None:
     source = ctx.build_dir / "athrill3"
     destination = install_dir / "bin" / INSTALLED_NAME
@@ -469,19 +476,16 @@ def install(ctx: BuildContext, install_dir: Path) -> None:
     if not ctx.dry_run:
         if not source.is_file():
             raise ConfigError(f"built executable not found: {source}")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        install_binary(source, destination)
         boot = destination.with_name(f"{INSTALLED_NAME}-boot")
         shutil.copy2(ctx.repo_root / "tools" / "boot.py", boot)
         boot.chmod(0o755)
         if ctx.cfg["features"]["cpu_module"]:
             module = f"{CPU_MODULE}.so"
-            (install_dir / "lib").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ctx.build_dir / module, install_dir / "lib" / module)
+            install_binary(ctx.build_dir / module, install_dir / "lib" / module)
         if ctx.cfg["features"]["robot_runtime"]:
             plugin = f"{ROBOT_PLUGIN}.so"
-            (install_dir / "lib").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ctx.build_dir / "athrill-device" / plugin, install_dir / "lib" / plugin)
+            install_binary(ctx.build_dir / "athrill-device" / plugin, install_dir / "lib" / plugin)
     print(f"Receipt: {write_receipt(ctx, install_dir)}")
 
 

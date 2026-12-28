@@ -83,6 +83,16 @@ class HakoTest(unittest.TestCase):
         self.assertIsNotNone(hako.smoke_problem(f"{expected}\n{output}", expected, 1))
         self.assertIsNotNone(hako.smoke_problem(output.replace("EXIT", ""), expected, 1))
 
+    def test_install_replaces_the_file_instead_of_overwriting_it(self) -> None:
+        source, destination = self.root / "new", self.root / "bin" / "program"
+        source.write_text("new", encoding="utf-8")
+        destination.parent.mkdir()
+        destination.write_text("old", encoding="utf-8")
+        with destination.open(encoding="utf-8") as old:
+            hako.install_binary(source, destination)
+            self.assertEqual(old.read(), "old")
+        self.assertEqual(destination.read_text(encoding="utf-8"), "new")
+
     def test_receipt_names_the_sources_and_the_toolchain(self) -> None:
         text = hako.write_receipt(self.context("linux"), self.root / "prefix").read_text(encoding="utf-8")
         for line in ("  id: athrill-target-arm926", "  toolchain: host-default", "  target_arm926: true",
