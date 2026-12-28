@@ -1,0 +1,60 @@
+# Builds Athrill with this target and runs its CTest tests on Linux and macOS.
+# The programs of the tests are in the repository, so no cross compiler is needed.
+name: ctest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ctest:
+    name: ${{ matrix.os }}, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        name: [release, debug, machines]
+        include:
+          - name: release
+            options: -DCMAKE_BUILD_TYPE=Release
+          - name: debug
+            options: -DCMAKE_BUILD_TYPE=Debug
+          # several machines in one process
+          - name: machines
+            options: -DCMAKE_BUILD_TYPE=Release -DATHRILL_ENABLE_MULTI_INSTANCE=ON -DATHRILL_BUILD_CPU_MODULE=ON
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: athrill-target-arm926
+      - name: the other sources, at the commits of versions.txt
+        run: |
+          get() {
+            commit=$(awk -v k="$1" '$1 == k { print $2 }' athrill-target-arm926/versions.txt)
+            git init -q "$1"
+            git -C "$1" fetch -q --depth 1 "https://github.com/$2/$1.git" "$commit"
+            git -C "$1" checkout -q --detach FETCH_HEAD
+          }
+          get athrill toppers
+          get athrill-arm-common hakoniwalab
+          get athrill-device hakoniwalab
+      - name: libyaml
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq -o Acquire::Retries=3 || echo "::warning::apt-get update reported errors"
+            sudo apt-get install -y -qq -o Acquire::Retries=3 libyaml-dev pkg-config
+          else
+            brew install libyaml pkg-config || true
+          fi
+      - name: build
+        run: |
+          cmake -S athrill-target-arm926 -B build ${{ matrix.options }}
+          cmake --build build --parallel 4
+      - name: ctest
+        run: ctest --test-dir build --output-on-failure

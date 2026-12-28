@@ -25,8 +25,11 @@ dependencies.
 ```sh
 cmake -S . -B build
 cmake --build build -j
-ctest --test-dir build -R '^unit$' --output-on-failure
+ctest --test-dir build --output-on-failure
 ```
+
+`versions.txt` has the commits of the other repositories that `main` builds
+from. The CI builds and tests with them on Ubuntu 24.04 and macOS 15.
 
 ## Business Pack build
 
