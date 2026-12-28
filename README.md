@@ -2,7 +2,7 @@
 
 This Athrill target runs A32 code for one ARM926EJ-S on a 32-bit bus.
 It starts in Supervisor mode with IRQ and FIQ masked. Each instruction
-takes one clock. A batch ends at a device access or the clock limit.
+takes one clock. A batch ends at a device access, a halt or the clock limit.
 The decoder caches instructions by 4 KiB page and checks the memory word
 on every fetch, including when a program rewrites its own code.
 
@@ -55,18 +55,53 @@ through `DEVICE_CONFIG_DEVICE_TREE`. The included `board.dtb` describes
 the PL011 at 0x101f1000. To rebuild it from the source in that directory,
 run `dtc -I dts -O dtb -o board.dtb board.dts`.
 
-## Stage a1 limits
+## System tests and several machines
 
-The interpreter uses little-endian flat memory. Thumb entry, SVC, BKPT,
-undefined instructions and coprocessor accesses stop execution with a
-diagnostic. BXJ uses BX semantics. The device layer supports polled serial
-I/O. Interrupt delivery, exception entry, CP15, the MMU, caches, Jazelle,
-VFP, NEON, the EV3 peripherals and a JIT are outside this stage.
+The system guest covers modes, exceptions, CP15 and the page tables. It uses
+the board of the instruction test, checks its own results and is compared with
+the committed `test/system/system.expected` from QEMU's `versatilepb`.
+`test/system/build.sh` builds the guest and records it again in Docker. A line
+starting with `!` counts failed checks. Each other line begins with a
+hexadecimal case number. The benchmark needs `arm-none-eabi-gcc`, or a
+compatible compiler selected by `CC_ARM`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DATHRILL_ENABLE_MULTI_INSTANCE=ON -DATHRILL_BUILD_CPU_MODULE=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+python3 test/system/benchmark.py build/athrill3
+```
+
+The machines tests compare the instruction and system records from separate
+runs with those from two machines in one process. The module test loads
+`athrill-cpu-arm926.so` for both machines. The benchmark runs 100 million
+clocks three times with the MMU on, including process startup in elapsed time.
+
+## ARMv5 system behavior
+
+The CPU handles banked registers, exception entry and return, CP15, short
+descriptors and separate instruction and data TLBs. Each TLB has 256 direct
+mapped 1 KiB entries with separate read, write and execute tags for User and
+privileged accesses. An address invalidate covers the original mapping.
+After changing a descriptor or TTBR, software must invalidate the TLB.
+Changes to SCTLR and DACR invalidate both TLBs. Fetch checks the word in
+memory on every instruction, including after a remap.
+
+Interrupt specifiers 0 and 1 on the CPU node are IRQ and FIQ. The polled VersatilePB
+board uses a structural interrupt parent. With `DEBUG_FUNC_ENABLE_SKIP_CLOCK 1`,
+the CPU can skip the two-instruction `msr cpsr_c, #value` and branch loop.
+The next instruction at an event depends on the parity of elapsed clocks.
+
+The interpreter is little-endian. Thumb entry and a nonzero FCSE PID stop
+execution with a diagnostic. BXJ uses BX semantics. The cache maintenance
+operations complete immediately. Jazelle, VFP, NEON and a JIT are outside
+this stage.
 
 The profile uses PC + 8 for operands and PC + 12 for STR and STM, measured
 from the current instruction address. With alignment checks off, word loads
 rotate and stores discard the low address bits. Halfwords align down to two
 bytes and multiple and doubleword transfers align down to four bytes.
-The SCTLR alignment bit is available in core state for the next stage.
+With SCTLR.A set, misaligned accesses take a data abort.
 
 MIT licence. See [LICENSE](LICENSE) and the Arm notices in generated files.

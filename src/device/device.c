@@ -1,4 +1,7 @@
 #include "device.h"
+#include "arm_exec.h"
+#include "target_console_input.h"
+#include <string.h>
 #include "athrill_device_if.h"
 #include "concrete_executor/target/dbg_target_serial.h"
 #include "cpuemu_ops.h"
@@ -9,19 +12,11 @@
 
 ATHRILL_MPU_MAP_DEFINITION;
 
-static AthrillDeviceRuntime *runtime;
-
-typedef struct {
-	const AthrillDeviceMmioOps *ops;
-	void *instance;
-} DeviceRegisters;
-
-static DeviceRegisters registers[MPU_CONFIG_REGION_NUM];
-
 static void end_batch(void *target)
 {
-	(void)target;
-	virtual_cpu.cores[0].core.device_accessed = TRUE;
+	CpuType *cpu = target;
+
+	cpu->cores[0].core.device_accessed = TRUE;
 }
 
 static Std_ReturnType read_register(MpuAddressRegionType *region, uint32 address, uint32 size, uint32 *value)
@@ -29,7 +24,6 @@ static Std_ReturnType read_register(MpuAddressRegionType *region, uint32 address
 	const DeviceRegisters *device = (const DeviceRegisters *)region->data;
 	uint64 data = 0;
 
-	end_batch(NULL);
 	if (device->ops->read(device->instance, address, size, &data) != 0) {
 		return STD_E_SEGV;
 	}
@@ -41,7 +35,6 @@ static Std_ReturnType write_register(MpuAddressRegionType *region, uint32 addres
 {
 	const DeviceRegisters *device = (const DeviceRegisters *)region->data;
 
-	end_batch(NULL);
 	return device->ops->write(device->instance, address, size, value) == 0 ? STD_E_OK : STD_E_SEGV;
 }
 
@@ -96,7 +89,7 @@ static Std_ReturnType get_pointer(MpuAddressRegionType *region, CoreIdType id, A
 	return STD_E_SEGV;
 }
 
-static MpuAddressRegionOperationType region_ops = {
+static const MpuAddressRegionOperationType region_ops = {
 	.get_data8 = get8, .get_data16 = get16, .get_data32 = get32,
 	.put_data8 = put8, .put_data16 = put16, .put_data32 = put32,
 	.get_pointer = get_pointer,
@@ -105,7 +98,9 @@ static MpuAddressRegionOperationType region_ops = {
 static sint32 register_mmio(void *target, uint64 address, uint64 size, const AthrillDeviceMmioOps *ops,
 	void *instance, AthrillDeviceMmioToken *token)
 {
-	(void)target;
+	CpuType *cpu = target;
+	DeviceRegisters *registers = cpu->target_state.device.registers;
+
 	if (!size || address > ATHRILL_ADDR_MAX || size > ATHRILL_ADDR_MAX - address) {
 		return -1;
 	}
@@ -120,7 +115,7 @@ static sint32 register_mmio(void *target, uint64 address, uint64 size, const Ath
 			region->mask = MPU_ADDRESS_REGION_MASK_ALL;
 			region->permission = MPU_ADDRESS_REGION_PERM_ALL;
 			region->data = (uint8 *)&registers[i];
-			region->ops = &region_ops;
+			region->ops = &cpu->target_state.device.region_ops;
 			token->value = i;
 			return 0;
 		}
@@ -134,23 +129,64 @@ static void unregister_mmio(void *target, AthrillDeviceMmioToken token)
 	mpu_address_map.map[token.value].size = 0;
 }
 
-/* PL011 needs an interrupt line even when the board only polls it. */
+/* A node with a model is selected by the runtime first. The CPU and
+ * unmodelled interrupt parents can also be present on a polled board. */
+static std_bool owns_node(void *target, const AthrillDeviceNode *node)
+{
+	CpuType *cpu = target;
+	const char *type;
+	const void *property;
+	uint32 size;
+
+	if (node->ops->get_string(node->context, "device_type", 0, &type) == 0 &&
+		strcmp(type, "cpu") == 0) {
+		cpu->target_state.device.cpu_node = node->id;
+		return TRUE;
+	}
+	return node->ops->get_property(node->context, "interrupt-controller", &property, &size) == 0;
+}
+
 static sint32 resolve_irq(void *target, const AthrillDeviceSpecifier *spec, AthrillDeviceIrqLine *line)
 {
-	(void)target;
+	CpuType *cpu = target;
+	uint32 provider = spec->provider;
+
 	if (spec->cell_count != 1U) {
 		return -1;
 	}
-	line->value = spec->cells[0];
+	if (provider == cpu->target_state.device.cpu_node ||
+		(spec->provider_compatible && strcmp(spec->provider_compatible, "arm,arm926ej-s") == 0)) {
+		if (spec->cells[0] > 1U) {
+			return -1;
+		}
+		provider = 0;
+	}
+	line->value = ((uint64)provider << 32U) | spec->cells[0];
 	return 0;
 }
 
 static sint32 set_irq(void *target, AthrillDeviceIrqLine line, std_bool asserted)
 {
-	(void)target;
-	(void)line;
-	(void)asserted;
+	CpuType *cpu = target;
+	uint32 provider = (uint32)(line.value >> 32U);
+	uint32 input = (uint32)line.value;
+
+	if (provider == 0U) {
+		arm926_set_interrupt(&cpu->cores[0].core, input == 1U, asserted);
+		return 0;
+	}
+	/* A polled peripheral may be wired to a structural controller. */
 	return 0;
+}
+
+static std_bool irq_is_active(void *target, AthrillDeviceIrqLine line)
+{
+	CpuType *cpu = target;
+
+	if (line.value > 1U) {
+		return FALSE;
+	}
+	return line.value == 0 ? cpu->cores[0].core.irq : cpu->cores[0].core.fiq;
 }
 
 static uint64 time_now(void *target)
@@ -171,6 +207,22 @@ static sint32 console_write(void *target, uint32 channel, uint8 data)
 	return channel == 0U && dbg_serial_putchar(0, data) ? 0 : -1;
 }
 
+static std_bool console_read(void *target, uint32 channel, uint64 since, uint8 *data)
+{
+	(void)target;
+	return channel == 0U && cpuemu_console_input_read(since, data);
+}
+
+std_bool target_console_input_supported(void)
+{
+	return virtual_cpu.target_state.device.runtime != NULL;
+}
+
+void target_console_input_arrived(void)
+{
+	(void)athrill_device_console_arrived(virtual_cpu.target_state.device.runtime, 0U);
+}
+
 static const AthrillDeviceTargetOps target_ops = {
 	.abi_major = ATHRILL_DEVICE_ABI_MAJOR,
 	.abi_minor = ATHRILL_DEVICE_ABI_MINOR,
@@ -179,66 +231,119 @@ static const AthrillDeviceTargetOps target_ops = {
 	.mmio_unregister = unregister_mmio,
 	.irq_resolve = resolve_irq,
 	.irq_set = set_irq,
+	.irq_is_active = irq_is_active,
+	.owns_node = owns_node,
 	.time_now = time_now,
 	.time_frequency_hz = frequency,
 	.console_write = console_write,
+	.console_read = console_read,
 	.end_batch = end_batch,
 };
 
 static void destroy(void)
 {
-	athrill_device_destroy(runtime);
+	TargetDeviceState *device = &virtual_cpu.target_state.device;
+
+	athrill_device_destroy(device->runtime);
+	device->runtime = NULL;
+	arm926_clear_cache(&virtual_cpu.cores[0].core);
+}
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+int target_machine_validate_config(void *machine, void *process_state_plugin)
+{
+	(void)machine;
+	(void)process_state_plugin;
+	return 0;
+}
+
+void target_machine_finish(void)
+{
+	athrill_device_finish(virtual_cpu.target_state.device.runtime);
+}
+
+void target_machine_destroy(void)
+{
+	destroy();
+}
+#endif
+
+static void fail(TargetDeviceState *device, const char *message)
+{
+	fprintf(stderr, "ARM926: %s\n", message);
+	device->failed = TRUE;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!athrill_machine_is_process(athrill_current_thread_machine())) {
+		return;
+	}
+#endif
+	exit(1);
 }
 
 void device_init(CpuType *cpu, DeviceClockType *clock)
 {
-	static const char *const compatible[] = { "arm,arm926ej-s", "arm,versatile-vic" };
+	TargetDeviceState *device = &cpu->target_state.device;
 	char *path = NULL;
-	(void)cpu;
+
+	device->region_ops = region_ops;
+	clock->target_device = device;
 	clock->clock = 0;
 	clock->intclock = 0;
 	clock->can_skip_clock = TRUE;
 	clock->min_intr_interval = DEVICE_CLOCK_MAX_INTERVAL;
 	clock->is_halt = FALSE;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (athrill_machine_is_process(athrill_current_thread_machine()))
+#endif
+	{
+		atexit(destroy);
+	}
 	if (cpuemu_get_devcfg_string("DEVICE_CONFIG_DEVICE_TREE", &path) != STD_E_OK) {
 		return;
 	}
+	AthrillMachineDeviceBus bus = athrill_machine_device_bus(athrill_current_thread_machine());
 	AthrillDeviceBuildOptions options = {
 		.dtb_path = path,
 		.maximum_dtb_size = 16U * 1024U * 1024U,
-		.target_compatibles = compatible,
-		.target_compatible_count = sizeof(compatible) / sizeof(compatible[0]),
+		.bus = { bus.ops, bus.bus, bus.machine },
 	};
-	if (athrill_device_build(&options, &target_ops, cpu, &runtime) != 0) {
-		fprintf(stderr, "ARM926: cannot build board from %s\n", path);
-		exit(1);
+	if (athrill_device_build(&options, &target_ops, cpu, &device->runtime) != 0) {
+		fail(device, "cannot build board");
 	}
-	atexit(destroy);
 }
 
 void device_reset(CpuType *cpu, DeviceClockType *clock)
 {
-	(void)cpu;
+	TargetDeviceState *device = &cpu->target_state.device;
+
 	clock->clock = 0;
-	if (runtime != NULL && athrill_device_reset(runtime) != 0) {
-		fprintf(stderr, "ARM926: device reset failed\n");
-		exit(1);
+	device->failed = FALSE;
+	if (device->runtime != NULL && athrill_device_reset(device->runtime) != 0) {
+		fail(device, "device reset failed");
 	}
 }
 
 void device_supply_clock(DeviceClockType *clock)
 {
+	TargetDeviceState *device = clock->target_device;
 	AthrillDeviceTickResult result;
 
-	if (runtime == NULL) {
+	if (device->runtime == NULL) {
 		return;
 	}
-	if (athrill_device_tick(runtime, clock->clock, &result) != 0) {
-		fprintf(stderr, "ARM926: device tick failed\n");
-		exit(1);
+	if (athrill_device_tick(device->runtime, clock->clock, &result) != 0) {
+		fail(device, "device tick failed");
+		return;
 	}
 	clock->can_skip_clock = result.can_skip;
 	clock->min_intr_interval = result.next_event_interval;
+	if (clock->min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL) {
+		uint64 remaining = cpuemu_get_cpu_end_clock() - clock->clock;
+
+		if (clock->min_intr_interval > remaining) {
+			clock->min_intr_interval = remaining;
+		}
+	}
 }
 
 void device_get_clock(DeviceClockType *clock)
@@ -259,6 +364,8 @@ int intc_raise_intr(uint32 intno)
 
 Std_ReturnType dbg_serial_in(uint8 channel, uint8 data)
 {
+	AthrillDeviceRuntime *runtime = virtual_cpu.target_state.device.runtime;
+
 	if (runtime == NULL || channel != 0U) {
 		return STD_E_INVALID;
 	}
@@ -274,15 +381,7 @@ std_bool dbg_serial_getchar(uint8 channel, uint8 *data)
 
 std_bool dbg_serial_putchar(uint8 channel, uint8 data)
 {
-	FILE *output = channel == 0U ? stdout : stderr;
-
-	if (fputc(data, output) == EOF) {
-		return FALSE;
-	}
-	if (data == '\n') {
-		fflush(output);
-	}
-	return TRUE;
+	return athrill_machine_console_write(athrill_current_thread_machine(), channel, data) == 0;
 }
 
 std_bool dbg_serial_getchar_file(uint8 channel, uint8 *data)

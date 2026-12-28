@@ -5,7 +5,7 @@
 #include <string.h>
 
 static TargetCoreType core;
-static uint8 memory[8192];
+static uint8 memory[65536];
 
 static void check(bool passed, const char *expression, int line)
 {
@@ -17,8 +17,12 @@ static void check(bool passed, const char *expression, int line)
 
 #define CHECK(expression) check((expression), #expression, __LINE__)
 
-Std_ReturnType arm926_read(uint32 address, uint32 size, uint32 *value)
+Std_ReturnType arm926_read(TargetCoreType *cpu, uint32 address, uint32 size, uint32 *value)
 {
+	if (address == 0xdead0000) {
+		arm926_set_interrupt(cpu, FALSE, TRUE);
+		arm926_set_interrupt(cpu, TRUE, TRUE);
+	}
 	if (address > sizeof(memory) - size) {
 		return STD_E_SEGV;
 	}
@@ -27,8 +31,9 @@ Std_ReturnType arm926_read(uint32 address, uint32 size, uint32 *value)
 	return STD_E_OK;
 }
 
-Std_ReturnType arm926_write(uint32 address, uint32 size, uint32 value)
+Std_ReturnType arm926_write(TargetCoreType *cpu, uint32 address, uint32 size, uint32 value)
 {
+	(void)cpu;
 	if (address > sizeof(memory) - size) {
 		return STD_E_SEGV;
 	}
@@ -36,23 +41,30 @@ Std_ReturnType arm926_write(uint32 address, uint32 size, uint32 value)
 	return STD_E_OK;
 }
 
+uint8 *arm926_window(TargetCoreType *cpu, uint32 physical, uint32 size, bool write)
+{
+	(void)cpu;
+	(void)write;
+	return physical <= sizeof(memory) - size ? &memory[physical] : NULL;
+}
+
 static void put(uint32 address, uint32 value)
 {
-	CHECK(arm926_write(address, 4, value) == STD_E_OK);
+	CHECK(arm926_write(&core, address, 4, value) == STD_E_OK);
 }
 
 static uint32 get(uint32 address)
 {
 	uint32 value;
-	CHECK(arm926_read(address, 4, &value) == STD_E_OK);
+	CHECK(arm926_read(&core, address, 4, &value) == STD_E_OK);
 	return value;
 }
 
 static Std_ReturnType run(uint32 word)
 {
-	core.r[15] = 0x100;
-	put(core.r[15], word);
-	return arm926_step(&core);
+	core.state.r[15] = 0x100;
+	put(core.state.r[15], word);
+	return arm926_execute(&core, get(core.state.r[15]));
 }
 
 static void alignment(void)
@@ -62,59 +74,60 @@ static void alignment(void)
 	arm926_reset(&core);
 	for (uint32 offset = 0; offset < 4; offset++) {
 		put(0x200, words[0]);
-		core.r[1] = 0x200 + offset;
+		core.state.r[1] = 0x200 + offset;
 		CHECK(run(0xe5910000) == STD_E_OK);	/* LDR */
-		CHECK(core.r[0] == words[offset]);
+		CHECK(core.state.r[0] == words[offset]);
 		CHECK(run(0xe5810000) == STD_E_OK);	/* STR */
 		CHECK(get(0x200) == words[offset]);
 	}
 	put(0x200, 0x4499aabb);
-	core.r[1] = 0x201;
+	core.state.r[1] = 0x201;
 	CHECK(run(0xe1d100b0) == STD_E_OK);	/* LDRH */
-	CHECK(core.r[0] == 0xaabb);
+	CHECK(core.state.r[0] == 0xaabb);
 	CHECK(run(0xe1d100f0) == STD_E_OK);	/* LDRSH */
-	CHECK(core.r[0] == 0xffffaabb);
-	core.r[0] = 0x9876;
+	CHECK(core.state.r[0] == 0xffffaabb);
+	core.state.r[0] = 0x9876;
 	CHECK(run(0xe1c100b0) == STD_E_OK);	/* STRH */
 	CHECK(get(0x200) == 0x44999876);
 
 	for (uint32 offset = 1; offset <= 3; offset++) {
-		core.r[2] = 0x200 + offset;
+		core.state.r[2] = 0x200 + offset;
 		put(0x200, 0x12345678);
 		put(0x204, 0xabcdef01);
 		CHECK(run(0xe1c200d0) == STD_E_OK);	/* LDRD */
-		CHECK(core.r[0] == 0x12345678 && core.r[1] == 0xabcdef01);
-		core.r[0] = 0xaabbccdd;
+		CHECK(core.state.r[0] == 0x12345678 && core.state.r[1] == 0xabcdef01);
+		core.state.r[0] = 0xaabbccdd;
 		CHECK(run(0xe1c200f0) == STD_E_OK);	/* STRD */
 		CHECK(get(0x200) == 0xaabbccdd && get(0x204) == 0xabcdef01);
 		CHECK(run(0xe8b20003) == STD_E_OK);	/* LDMIA r2!, {r0,r1} */
-		CHECK(core.r[0] == 0xaabbccdd && core.r[1] == 0xabcdef01);
-		CHECK(core.r[2] == 0x208 + offset);
+		CHECK(core.state.r[0] == 0xaabbccdd && core.state.r[1] == 0xabcdef01);
+		CHECK(core.state.r[2] == 0x208 + offset);
 		CHECK(run(0xe8a20003) == STD_E_OK);	/* STMIA r2!, {r0,r1} */
 		CHECK(get(0x208) == 0xaabbccdd && get(0x20c) == 0xabcdef01);
-		CHECK(core.r[2] == 0x210 + offset);
+		CHECK(core.state.r[2] == 0x210 + offset);
 	}
-	core.sctlr = SCTLR_ALIGNMENT;
-	core.r[1] = 0x201;
-	core.r[2] = 0x203;
+	core.state.sctlr = SCTLR_ALIGNMENT;
+	core.state.r[1] = 0x201;
+	core.state.r[2] = 0x203;
 	CHECK(run(0xe5910000) == STD_E_SEGV && core.fault_address == 0x201);
+	CHECK(core.state.data_status == 1 && core.state.far == 0x201);
 	CHECK(run(0xe1c100b0) == STD_E_SEGV && core.fault_address == 0x201);
-	CHECK(run(0xe8b20003) == STD_E_SEGV && core.r[2] == 0x203);
+	CHECK(run(0xe8b20003) == STD_E_SEGV && core.state.r[2] == 0x203);
 	CHECK(run(0xe1c200f0) == STD_E_SEGV && get(0x200) == 0xaabbccdd);
 }
 
 static void swap(void)
 {
 	arm926_reset(&core);
-	core.r[1] = 0x201;
-	core.r[2] = 0xabcd9876;
+	core.state.r[1] = 0x201;
+	core.state.r[2] = 0xabcd9876;
 	put(0x200, 0x44332211);
 	CHECK(run(0xe1010092) == STD_E_OK);	/* SWP */
-	CHECK(core.r[0] == 0x11443322 && get(0x200) == 0xabcd9876);
+	CHECK(core.state.r[0] == 0x11443322 && get(0x200) == 0xabcd9876);
 	CHECK(run(0xe1410092) == STD_E_OK);	/* SWPB */
-	CHECK(core.r[0] == 0x98 && get(0x200) == 0xabcd7676);
+	CHECK(core.state.r[0] == 0x98 && get(0x200) == 0xabcd7676);
 	CHECK(run(0xe1012092) == STD_E_OK);	/* source is also destination */
-	CHECK(core.r[2] == 0x76abcd76 && get(0x200) == 0xabcd9876);
+	CHECK(core.state.r[2] == 0x76abcd76 && get(0x200) == 0xabcd9876);
 	CHECK(run(0x01010092) == STD_E_OK);	/* EQ fails */
 	CHECK(get(0x200) == 0xabcd9876);
 }
@@ -122,40 +135,40 @@ static void swap(void)
 static void program_counter(void)
 {
 	arm926_reset(&core);
-	core.r[1] = 0x200;
-	CHECK(run(0xe1a0000f) == STD_E_OK && core.r[0] == 0x108);
+	core.state.r[1] = 0x200;
+	CHECK(run(0xe1a0000f) == STD_E_OK && core.state.r[0] == 0x108);
 	CHECK(run(0xe581f000) == STD_E_OK && get(0x200) == 0x10c);
 	CHECK(run(0xe8818001) == STD_E_OK && get(0x204) == 0x10c);
-	core.r[0] = 0x303;
-	CHECK(run(0xe1a0f000) == STD_E_OK && core.r[15] == 0x300);
-	CHECK(!(core.cpsr & ARM_THUMB));
-	core.r[0] = 0x302;
-	CHECK(run(0xe12fff20) == STD_E_OK && core.r[15] == 0x300);	/* BXJ */
-	CHECK(run(0xe12fff30) == STD_E_OK && core.r[14] == 0x104);	/* BLX */
+	core.state.r[0] = 0x303;
+	CHECK(run(0xe1a0f000) == STD_E_OK && core.state.r[15] == 0x300);
+	CHECK(!(core.state.cpsr & ARM_THUMB));
+	core.state.r[0] = 0x302;
+	CHECK(run(0xe12fff20) == STD_E_OK && core.state.r[15] == 0x300);	/* BXJ */
+	CHECK(run(0xe12fff30) == STD_E_OK && core.state.r[14] == 0x104);	/* BLX */
 	put(0x200, 0x302);
-	CHECK(run(0xe591f000) == STD_E_OK && core.r[15] == 0x300);
+	CHECK(run(0xe591f000) == STD_E_OK && core.state.r[15] == 0x300);
 	put(0x204, 0x401);
 	CHECK(run(0xe8b18001) == STD_E_EXEC && core.fault_address == 0x400);
-	CHECK(core.r[1] == 0x208 && (core.cpsr & ARM_THUMB));
+	CHECK(core.state.r[1] == 0x208 && (core.state.cpsr & ARM_THUMB));
 	arm926_reset(&core);
-	core.r[0] = 0x303;
+	core.state.r[0] = 0x303;
 	CHECK(run(0xe12fff10) == STD_E_EXEC && core.fault_address == 0x302);
 	arm926_reset(&core);
 	CHECK(run(0xfb000000) == STD_E_EXEC && core.fault_address == 0x10a);
-	CHECK(core.r[14] == 0x104 && (core.cpsr & ARM_THUMB));
+	CHECK(core.state.r[14] == 0x104 && (core.state.cpsr & ARM_THUMB));
 	arm926_reset(&core);
-	core.r[1] = 0x200;
+	core.state.r[1] = 0x200;
 	put(0x200, 0x501);
 	CHECK(run(0xe591f000) == STD_E_EXEC && core.fault_address == 0x500);
 	arm926_reset(&core);
-	core.r[0] = 0x401;
+	core.state.r[0] = 0x401;
 	CHECK(run(0xe12fff30) == STD_E_EXEC && core.fault_address == 0x400);
-	CHECK(core.r[14] == 0x104);
+	CHECK(core.state.r[14] == 0x104);
 	arm926_reset(&core);
-	core.r[14] = 0x403;
-	core.spsr[BANK_SVC] = ARM_USR | ARM_THUMB;
+	core.state.r[14] = 0x403;
+	core.state.spsr[BANK_SVC] = ARM_USR | ARM_THUMB;
 	CHECK(run(0xe1b0f00e) == STD_E_EXEC && core.fault_address == 0x402);
-	CHECK(core.cpsr == (ARM_USR | ARM_THUMB));
+	CHECK(core.state.cpsr == (ARM_USR | ARM_THUMB));
 }
 
 static void modes(void)
@@ -165,52 +178,52 @@ static void modes(void)
 	arm926_reset(&core);
 	for (uint32 i = 0; i < BANK_COUNT; i++) {
 		CHECK(arm926_change_mode(&core, modes[i]) == STD_E_OK);
-		core.r[13] = 0x1000 + i;
-		core.r[14] = 0x2000 + i;
+		core.state.r[13] = 0x1000 + i;
+		core.state.r[14] = 0x2000 + i;
 		if (i != 0) {
-			core.r[0] = 0x800000d3 + i;
+			core.state.r[0] = 0x800000d3 + i;
 			CHECK(run(0xe16ff000) == STD_E_OK);	/* MSR SPSR_fsxc, r0 */
 		}
 		if (i == 0 || modes[i] == ARM_FIQ) {
 			for (uint32 reg = 8; reg <= 12; reg++) {
-				core.r[reg] = i * 100 + reg;
+				core.state.r[reg] = i * 100 + reg;
 			}
 		}
 	}
 	for (uint32 i = 0; i < BANK_COUNT; i++) {
 		CHECK(arm926_change_mode(&core, modes[i]) == STD_E_OK);
-		CHECK(core.r[13] == 0x1000 + i && core.r[14] == 0x2000 + i);
+		CHECK(core.state.r[13] == 0x1000 + i && core.state.r[14] == 0x2000 + i);
 		if (i != 0) {
-			CHECK(run(0xe14f0000) == STD_E_OK && core.r[0] == 0x800000d3 + i);
+			CHECK(run(0xe14f0000) == STD_E_OK && core.state.r[0] == 0x800000d3 + i);
 		}
 		for (uint32 reg = 8; reg <= 12; reg++) {
-			CHECK(core.r[reg] == (modes[i] == ARM_FIQ ? 500 : 0) + reg);
+			CHECK(core.state.r[reg] == (modes[i] == ARM_FIQ ? 500 : 0) + reg);
 		}
 	}
 	CHECK(arm926_change_mode(&core, ARM_SYS) == STD_E_OK);
-	CHECK(core.r[13] == 0x1000 && core.r[14] == 0x2000);
+	CHECK(core.state.r[13] == 0x1000 && core.state.r[14] == 0x2000);
 	CHECK(arm926_change_mode(&core, 0) == STD_E_INVALID);
 	CHECK(arm926_change_mode(&core, ARM_SVC) == STD_E_OK);
-	core.r[1] = 0x200;
+	core.state.r[1] = 0x200;
 	CHECK(run(0xe8c16000) == STD_E_OK);	/* STMIA r1, {sp,lr}^ */
 	CHECK(get(0x200) == 0x1000 && get(0x204) == 0x2000);
 	put(0x200, 0x4000);
 	put(0x204, 0x8000);
 	CHECK(run(0xe8d16000) == STD_E_OK);	/* LDMIA r1, {sp,lr}^ */
-	CHECK(core.r[13] == 0x1001 && core.r[14] == 0x2001);
-	core.r[0] = 0xa80000d0;
+	CHECK(core.state.r[13] == 0x1001 && core.state.r[14] == 0x2001);
+	core.state.r[0] = 0xa80000d0;
 	CHECK(run(0xe16ff000) == STD_E_OK);
-	core.r[14] = 0x307;
+	core.state.r[14] = 0x307;
 	CHECK(run(0xe25ef004) == STD_E_OK);	/* SUBS pc, lr, #4 */
-	CHECK(core.cpsr == 0xa80000d0 && core.r[15] == 0x300);
-	CHECK(core.r[13] == 0x4000 && core.r[14] == 0x8000);
-	core.r[0] = 0xd3;
-	CHECK(run(0xe121f000) == STD_E_OK && core.cpsr == 0xa80000d0);
+	CHECK(core.state.cpsr == 0xa80000d0 && core.state.r[15] == 0x300);
+	CHECK(core.state.r[13] == 0x4000 && core.state.r[14] == 0x8000);
+	core.state.r[0] = 0xd3;
+	CHECK(run(0xe121f000) == STD_E_OK && core.state.cpsr == 0xa80000d0);
 	CHECK(arm926_change_mode(&core, ARM_SVC) == STD_E_OK);
-	core.r[1] = 0x200;
+	core.state.r[1] = 0x200;
 	put(0x204, 0x501);
-	CHECK(run(0xe8f18001) == STD_E_OK && core.r[15] == 0x500);
-	CHECK(core.cpsr == 0xa80000d0 && core.r[1] == 0x208);
+	CHECK(run(0xe8f18001) == STD_E_OK && core.state.r[15] == 0x500);
+	CHECK(core.state.cpsr == 0xa80000d0 && core.state.r[1] == 0x208);
 }
 
 static void decoder(void)
@@ -237,7 +250,9 @@ static void decoder(void)
 	CHECK(arm_decode32(0xed900100) == ARM_LDC);
 	CHECK(arm_decode32(0xed800100) == ARM_STC);
 	CHECK(arm_decode32(0xfe110110) == ARM_MRC2);
+	CHECK(arm926_change_mode(&core, ARM_USR) == STD_E_OK);
 	CHECK(run(0xee010f10) == STD_E_DECODE);
+	CHECK(arm926_change_mode(&core, ARM_SVC) == STD_E_OK);
 	CHECK(run(0xe7f000f0) == STD_E_DECODE && core.fault_address == 0x100);
 	CHECK(run(0xf57ff05f) == STD_E_DECODE);
 	CHECK(run(0x03010234) == STD_E_OK);	/* EQ fails */
@@ -246,14 +261,14 @@ static void decoder(void)
 	CHECK(run(0xf5d1f000) == STD_E_OK);
 	for (uint32 hint = 0; hint < 4096; hint++) {
 		CHECK(arm_decode32(0xe320f000 | hint) == ARM_MSR_i_A1_AS);
-		CHECK(run(0xe320f000 | hint) == STD_E_OK && core.cpsr == 0xd3);
+		CHECK(run(0xe320f000 | hint) == STD_E_OK && core.state.cpsr == 0xd3);
 	}
 }
 
 static void unpredictable(void)
 {
 	arm926_reset(&core);
-	core.r[1] = 0x200;
+	core.state.r[1] = 0x200;
 	CHECK(run(0xe1011092) == STD_E_DECODE);	/* SWP base is destination */
 	CHECK(run(0xe1c210d0) == STD_E_DECODE);	/* odd LDRD destination */
 	CHECK(run(0xe8b10003) == STD_E_DECODE);	/* LDM writes back a loaded base */
@@ -268,18 +283,27 @@ static void unpredictable(void)
 static void cache(void)
 {
 	arm926_reset(&core);
-	CHECK(run(0xe3a00001) == STD_E_OK && core.r[0] == 1);
-	CHECK(run(0xe2800002) == STD_E_OK && core.r[0] == 3);
-	CHECK(run(0xe2800002) == STD_E_OK && core.r[0] == 5);
-	core.r[15] = 0x1100;
+	CHECK(run(0xe3a00001) == STD_E_OK && core.state.r[0] == 1);
+	CHECK(run(0xe2800002) == STD_E_OK && core.state.r[0] == 3);
+	CHECK(run(0xe2800002) == STD_E_OK && core.state.r[0] == 5);
+	core.state.r[15] = 0x1100;
 	put(0x1100, 0xe3a00007);
-	CHECK(arm926_step(&core) == STD_E_OK && core.r[0] == 7);
-	CHECK(run(0xe2800002) == STD_E_OK && core.r[0] == 9);
+	CHECK(arm926_step(&core) == STD_E_OK && core.state.r[0] == 7);
+	CHECK(run(0xe2800002) == STD_E_OK && core.state.r[0] == 9);
 	arm926_clear_cache(&core);
 }
 
+#include "system.h"
+
 int main(void)
 {
+	exceptions();
+	interrupt_sources();
+	coprocessor();
+	idle();
+	fault_status();
+	domains();
+	tlb();
 	alignment();
 	swap();
 	program_counter();

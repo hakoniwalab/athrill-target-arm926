@@ -7,17 +7,17 @@
 
 static inline uint32 ArmR(const TargetCoreType *core, uint32 n)
 {
-	return core->r[n];
+	return core->state.r[n];
 }
 
 static inline void ArmRWrite(TargetCoreType *core, uint32 n, uint32 value)
 {
-	core->r[n] = value;
+	core->state.r[n] = value;
 }
 
 static inline uint32 ArmPC(const TargetCoreType *core)
 {
-	return core->r[15] + 8U;
+	return core->state.r[15] + 8U;
 }
 
 #define ARM_PROFILE_PC_STORE
@@ -25,22 +25,22 @@ static inline uint32 ArmPC(const TargetCoreType *core)
 
 static inline uint32 ArmPCStoreValue(const TargetCoreType *core)
 {
-	return core->r[15] + ARM926_STORED_PC_OFFSET;
+	return core->state.r[15] + ARM926_STORED_PC_OFFSET;
 }
 
 static inline ArmInstrSet ArmCurrentInstrSet(const TargetCoreType *core)
 {
-	return (core->cpsr & ARM_THUMB) ? InstrSet_Thumb : InstrSet_ARM;
+	return (core->state.cpsr & ARM_THUMB) ? InstrSet_Thumb : InstrSet_ARM;
 }
 
 static inline uint32 ArmAPSR(const TargetCoreType *core)
 {
-	return core->cpsr & ARM_FLAGS;
+	return core->state.cpsr & ARM_FLAGS;
 }
 
 static inline void ArmAPSRWrite(TargetCoreType *core, uint32 flags)
 {
-	core->cpsr = (core->cpsr & ~ARM_FLAGS) | (flags & ARM_FLAGS);
+	core->state.cpsr = (core->state.cpsr & ~ARM_FLAGS) | (flags & ARM_FLAGS);
 }
 
 static inline Std_ReturnType ArmBranchWritePC(TargetCoreType *core, uint32 address)
@@ -57,7 +57,7 @@ static inline Std_ReturnType ArmALUWritePC(TargetCoreType *core, uint32 address)
 static inline Std_ReturnType ArmBXWritePC(TargetCoreType *core, uint32 address)
 {
 	if (address & 1U) {
-		core->cpsr |= ARM_THUMB;
+		core->state.cpsr |= ARM_THUMB;
 		core->next_pc = address & ~1U;
 		core->fault = "Thumb execution is unavailable";
 		core->fault_address = core->next_pc;
@@ -79,30 +79,20 @@ static inline Std_ReturnType ArmLoadWritePC(TargetCoreType *core, uint32 address
 #define ARM_PROFILE_EXCEPTION_RETURN
 Std_ReturnType ArmExceptionReturn(TargetCoreType *core, uint32 address);
 
-static inline Std_ReturnType arm926_align(TargetCoreType *core, uint32 address, uint32 size)
+static inline bool arm926_user(const TargetCoreType *core)
 {
-	if ((core->sctlr & SCTLR_ALIGNMENT) && (address & (size - 1U))) {
-		core->fault = "Alignment fault";
-		core->fault_address = address;
-		return STD_E_SEGV;
-	}
-	return STD_E_OK;
+	return (core->state.cpsr & ARM_MODE_MASK) == ARM_USR;
 }
 
 static inline Std_ReturnType ArmMemA_R(TargetCoreType *core, uint32 address, uint32 size, uint32 *value)
 {
-	Std_ReturnType err = arm926_align(core, address, size);
-
-	if (err != STD_E_OK) {
-		return err;
-	}
-	return arm926_read(address & ~(size - 1U), size, value);
+	return arm926_access(core, address, size, value, ARM_V5_READ, arm926_user(core));
 }
 
 #define ARM_PROFILE_ROTATE_WORD
-static inline Std_ReturnType ArmMemU_R(TargetCoreType *core, uint32 address, uint32 size, uint32 *value)
+static inline Std_ReturnType arm926_load(TargetCoreType *core, uint32 address, uint32 size, uint32 *value, bool user)
 {
-	Std_ReturnType err = ArmMemA_R(core, address, size, value);
+	Std_ReturnType err = arm926_access(core, address, size, value, ARM_V5_READ, user);
 
 	if ((err == STD_E_OK) && (size == 4U) && (address & 3U)) {
 		*value = ROR(*value, 8U * (address & 3U));
@@ -110,14 +100,14 @@ static inline Std_ReturnType ArmMemU_R(TargetCoreType *core, uint32 address, uin
 	return err;
 }
 
+static inline Std_ReturnType ArmMemU_R(TargetCoreType *core, uint32 address, uint32 size, uint32 *value)
+{
+	return arm926_load(core, address, size, value, arm926_user(core));
+}
+
 static inline Std_ReturnType ArmMemU_W(TargetCoreType *core, uint32 address, uint32 size, uint32 value)
 {
-	Std_ReturnType err = arm926_align(core, address, size);
-
-	if (err != STD_E_OK) {
-		return err;
-	}
-	return arm926_write(address & ~(size - 1U), size, value);
+	return arm926_access(core, address, size, &value, ARM_V5_WRITE, arm926_user(core));
 }
 
 static inline Std_ReturnType ArmMemA_W(TargetCoreType *core, uint32 address, uint32 size, uint32 value)
@@ -125,15 +115,14 @@ static inline Std_ReturnType ArmMemA_W(TargetCoreType *core, uint32 address, uin
 	return ArmMemU_W(core, address, size, value);
 }
 
-/* The flat bus has no permissions yet. */
 static inline Std_ReturnType ArmMemU_unpriv_R(TargetCoreType *core, uint32 address, uint32 size, uint32 *value)
 {
-	return ArmMemU_R(core, address, size, value);
+	return arm926_load(core, address, size, value, TRUE);
 }
 
 static inline Std_ReturnType ArmMemU_unpriv_W(TargetCoreType *core, uint32 address, uint32 size, uint32 value)
 {
-	return ArmMemU_W(core, address, size, value);
+	return arm926_access(core, address, size, &value, ARM_V5_WRITE, TRUE);
 }
 
 /* The shared multiply header also defines division, which has no A32

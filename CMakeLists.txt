@@ -17,6 +17,9 @@ get_filename_component(ATHRILL_SOURCE_DIR "${ATHRILL_SOURCE_DIR}" ABSOLUTE BASE_
 set(ATHRILL_ARM_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../athrill-arm-common" CACHE PATH "athrill-arm-common checkout")
 get_filename_component(ATHRILL_ARM_COMMON_DIR "${ATHRILL_ARM_COMMON_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(ATHRILL_ADDRESS_WIDTH 32 CACHE STRING "Athrill bus address width" FORCE)
+set(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ON)
+set(ATHRILL_TARGET_HAS_INITIAL_MPU_MAP ON)
+set(ATHRILL_TARGET_HAS_CONSOLE_INPUT ON)
 include("${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
 # The Devicetree runtime and the device models, without their own tests.
 set(ATHRILL_DEVICE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../athrill-device" CACHE PATH "athrill-device checkout")
@@ -66,6 +69,7 @@ set(ARM926_SOURCES
   src/cpu/config/cpu_config.c
   src/cpu/decoder/arm_decode.c
   src/cpu/exec/arm_exec.c
+  src/cpu/exec/arm_memory.c
   src/cpu/exec/arm_gen.c
   src/device/device.c)
 set_source_files_properties(${ARM926_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
@@ -93,6 +97,10 @@ arm926_target(athrill3)
 set(ARM926_EXECUTABLE_LIBRARIES athrill_main athrill_cui athrill_arm926_cpu
   athrill_arm926_device athrill_bus athrill_loader athrill_mpu athrill_std athrill_arm926_config)
 target_link_libraries(athrill3 PRIVATE ${ARM926_EXECUTABLE_LIBRARIES})
+if(ATHRILL_BUILD_CPU_MODULE)
+  athrill_add_cpu_module(athrill-cpu-arm926 ${ARM926_EXECUTABLE_LIBRARIES})
+  arm926_target(athrill-cpu-arm926)
+endif()
 if(ATHRILL_HAKONIWA_RPATH)
   set_target_properties(athrill3 PROPERTIES BUILD_RPATH "${ATHRILL_HAKONIWA_RPATH}" INSTALL_RPATH "${ATHRILL_HAKONIWA_RPATH}")
 endif()
@@ -105,10 +113,21 @@ if(BUILD_TESTING)
         --check --common "${ATHRILL_ARM_COMMON_DIR}" "${ATHRILL_INSTRUCTIONS_JSON}")
   endif()
   add_executable(arm926_unit test/unit/arm926.c src/cpu/decoder/arm_decode.c
-    src/cpu/exec/arm_exec.c src/cpu/exec/arm_gen.c)
+    src/cpu/exec/arm_exec.c src/cpu/exec/arm_memory.c src/cpu/exec/arm_gen.c)
   arm926_target(arm926_unit)
   target_compile_options(arm926_unit PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND arm926_unit)
   add_test(NAME insn COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run.sh" $<TARGET_FILE:athrill3> insn)
   set_tests_properties(insn PROPERTIES TIMEOUT 120)
+  add_test(NAME system COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run.sh" $<TARGET_FILE:athrill3> system)
+  if(ATHRILL_ENABLE_MULTI_INSTANCE)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(machines "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py" $<TARGET_FILE:athrill3>)
+    add_test(NAME machines COMMAND ${machines})
+    set_tests_properties(machines PROPERTIES TIMEOUT 120)
+    if(ATHRILL_BUILD_CPU_MODULE)
+      add_test(NAME machines-module COMMAND ${machines} --module $<TARGET_FILE:athrill-cpu-arm926>)
+      set_tests_properties(machines-module PROPERTIES TIMEOUT 120)
+    endif()
+  endif()
 endif()

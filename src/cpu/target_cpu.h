@@ -1,7 +1,7 @@
 #ifndef ATHRILL_ARM926_TARGET_CPU_H
 #define ATHRILL_ARM926_TARGET_CPU_H
 
-#include "std_types.h"
+#include "arm_common/arm_v5_mmu.h"
 
 #define ATHRILL_TARGET_ARCH "ARM926EJ-S (ARMv5TE)"
 #define ATHRILL_TARGET_VERSION "0.1.0"
@@ -13,19 +13,17 @@ typedef enum {
 typedef enum { OpCodeId_Illegal, OpCodeId_Num } OpCodeId;
 typedef struct { uint32 instruction; } OpDecodedCodeType;
 
-enum {
-	ARM_USR = 0x10, ARM_FIQ = 0x11, ARM_IRQ = 0x12, ARM_SVC = 0x13,
-	ARM_ABT = 0x17, ARM_UND = 0x1b, ARM_SYS = 0x1f
-};
+#define ARM926_TLB_SLOTS 256U
+#define ARM926_TLB_MASK 0x3ffU
+#define ARM926_INVALID_TAG 0xffffffffU
 
-enum {
-	BANK_USER, BANK_FIQ, BANK_IRQ, BANK_SVC, BANK_ABT, BANK_UND, BANK_COUNT
-};
+typedef struct {
+	uint32 tags[2][3];
+	uint8 *host;
+	uint32 page;
+	ArmV5Translation translation;
+} Arm926TlbEntry;
 
-#define ARM_MODE_MASK 0x1fU
-#define ARM_THUMB 0x20U
-#define ARM_FLAGS 0xf8000000U
-#define SCTLR_ALIGNMENT 2U
 #define ARM926_PAGE_SIZE 4096U
 #define ARM926_CACHE_SLOTS 256U
 
@@ -33,13 +31,20 @@ struct DecodePage;
 
 typedef struct TargetCoreTypeTag {
 	CoreIdType core_id;
-	uint32 r[16];
-	uint32 cpsr;
-	uint32 stack_link[BANK_COUNT][2];
-	uint32 user_high[5];
-	uint32 fiq_high[5];
-	uint32 spsr[BANK_COUNT];
-	uint32 sctlr;
+	ArmV5State state;
+	Arm926TlbEntry instruction_tlb[ARM926_TLB_SLOTS];
+	Arm926TlbEntry data_tlb[ARM926_TLB_SLOTS];
+	uint32 *warnings;
+	uint32 warning_count;
+	uint32 warning_capacity;
+	uint32 idle_pc;
+	uint64 idle_clock;
+	bool idle_candidate;
+	bool idle_loop;
+	bool spin_enabled;
+	bool irq;
+	bool fiq;
+	ArmV5Exception exception;
 	uint32 next_pc;
 	struct DecodePage *pages[ARM926_CACHE_SLOTS];
 	const char *fault;
@@ -50,12 +55,12 @@ typedef struct TargetCoreTypeTag {
 
 static inline AthrillAddrType cpu_get_pc(const TargetCoreType *core)
 {
-	return core->r[15];
+	return core->state.r[15];
 }
 
 static inline uint32 cpu_get_sp(const TargetCoreType *core)
 {
-	return core->r[13];
+	return core->state.r[13];
 }
 
 #endif
