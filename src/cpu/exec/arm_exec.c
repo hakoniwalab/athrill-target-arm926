@@ -327,10 +327,11 @@ Std_ReturnType arm926_clock(TargetCoreType *core, uint64 clock)
 {
 	if (core->idle_loop) {
 		core->state.r[15] = core->idle_pc + (uint32)((clock - core->idle_clock) & 1U) * 4U;
+		return arm926_step(core);
 	}
 	Std_ReturnType err = arm926_step(core);
 
-	if (core->idle_loop && core->state.r[15] == core->idle_pc) {
+	if (core->idle_loop) {
 		core->idle_clock = clock + 1U;
 	}
 	return err;

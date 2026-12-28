@@ -3,6 +3,7 @@
 
 #include "std_types.h"
 #include "athrill_device_if.h"
+#include "athrill_aintc.h"
 #include "mpu_config.h"
 #include "mpu_types.h"
 #include "athrill_machine_thread.h"
@@ -17,6 +18,10 @@ typedef struct {
 
 typedef struct TargetDeviceState {
 	AthrillDeviceNodeId cpu_node;
+	AthrillDeviceNodeId aintc_node;
+	AthrillAintc aintc;
+	uint32 aintc_base;
+	AthrillDeviceMmioToken aintc_token;
 	std_bool failed;
 	struct AthrillDeviceRuntime *runtime;
 	MpuAddressRegionOperationType region_ops;

@@ -98,6 +98,44 @@ execution with a diagnostic. BXJ uses BX semantics. The cache maintenance
 operations complete immediately. Jazelle, VFP, NEON and a JIT are outside
 this stage.
 
+## AM1808 board and kernel images
+
+The EV3 board uses `boards/lego-ev3/ev3.dtb` from athrill-device. The
+target maps the `ti,cp-intc` window from the tree and keeps an AINTC per
+machine. Device lines and controller register accesses update IRQ and FIQ.
+The CPU samples those signals at instruction boundaries.
+
+Use `test/irq/memory.txt` for the three RAM regions and `test/irq/device.txt`
+for the 300 MHz clock, clock skipping and the board file. Put `ev3.dtb` in
+the working directory or change `DEVICE_CONFIG_DEVICE_TREE` to its path.
+For a legacy uImage or a raw kernel, the boot tool builds a temporary ARM
+ELF with one load segment and a start symbol. It passes ELF files through
+to Athrill. For example, from this checkout
+
+```sh
+python3 tools/boot.py build/athrill3 -m test/irq/memory.txt -d test/irq/device.txt -t 300000000 uImage
+python3 tools/boot.py build/athrill3 -m test/irq/memory.txt -d test/irq/device.txt -t 300000000 --load-address 0xc0008000 kernel.bin
+```
+
+The uImage must contain an uncompressed ARM kernel with valid header and
+data CRC32s. The complete load range must fit in a single RAM region and
+the entry must point to an aligned ARM instruction within the image.
+For raw files the load address is also the entry.
+
+The CPU starts in SVC mode with IRQ and FIQ masked, MMU and caches off
+and r0 zero. Set `DEVICE_CONFIG_ARM926_MACHINE_NUMBER` for r1 and
+`DEVICE_CONFIG_ARM926_PARAMETERS_ADDRESS` for r2 in the device file.
+Both default to zero and accept decimal or hexadecimal values.
+
+`test/irq/build.sh` builds the interrupt guest `test/irq/irq.elf` in Docker.
+CTest compares the guest's UART1 record across all three image
+formats with clock skipping on and off. The machines tests also run two
+copies of the guest together. To run the interrupt and image checks directly
+
+```sh
+python3 test/irq/boot.py build/athrill3 test/irq/irq.elf ../athrill-device/boards/lego-ev3/ev3.dtb
+```
+
 The profile uses PC + 8 for operands and PC + 12 for STR and STM, measured
 from the current instruction address. With alignment checks off, word loads
 rotate and stores discard the low address bits. Halfwords align down to two

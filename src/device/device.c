@@ -129,8 +129,65 @@ static void unregister_mmio(void *target, AthrillDeviceMmioToken token)
 	mpu_address_map.map[token.value].size = 0;
 }
 
-/* A node with a model is selected by the runtime first. The CPU and
- * unmodelled interrupt parents can also be present on a polled board. */
+static void update_interrupts(CpuType *cpu)
+{
+	const AthrillAintc *controller = &cpu->target_state.device.aintc;
+	TargetCoreType *core = &cpu->cores[0].core;
+
+	arm926_set_interrupt(core, FALSE, athrill_aintc_irq(controller));
+	arm926_set_interrupt(core, TRUE, athrill_aintc_fiq(controller));
+}
+
+static sint32 read_aintc(void *instance, uint64 address, uint32 size, uint64 *value)
+{
+	CpuType *cpu = instance;
+	TargetDeviceState *device = &cpu->target_state.device;
+
+	*value = athrill_aintc_read(&device->aintc, (uint32)address - device->aintc_base, size);
+	/* Reading the priority registers can suppress further interrupts. */
+	update_interrupts(cpu);
+	return 0;
+}
+
+static sint32 write_aintc(void *instance, uint64 address, uint32 size, uint64 value)
+{
+	CpuType *cpu = instance;
+	TargetDeviceState *device = &cpu->target_state.device;
+
+	athrill_aintc_write(&device->aintc, (uint32)address - device->aintc_base, size, (uint32)value);
+	update_interrupts(cpu);
+	return 0;
+}
+
+static const AthrillDeviceMmioOps aintc_ops = {
+	.abi_major = ATHRILL_DEVICE_ABI_MAJOR,
+	.abi_minor = ATHRILL_DEVICE_ABI_MINOR,
+	.struct_size = sizeof(AthrillDeviceMmioOps),
+	.read = read_aintc,
+	.write = write_aintc,
+};
+
+static std_bool register_aintc(CpuType *cpu, const AthrillDeviceNode *node)
+{
+	TargetDeviceState *device = &cpu->target_state.device;
+	uint32 size;
+	uint32 extra;
+
+	/* Target nodes have no decoded model windows. AM1808 uses one cell
+	 * each for the physical address and size at the root. */
+	if (device->aintc_node != 0U ||
+		node->ops->get_u32(node->context, "reg", 0, &device->aintc_base) != 0 ||
+		node->ops->get_u32(node->context, "reg", 1, &size) != 0 ||
+		node->ops->get_u32(node->context, "reg", 2, &extra) == 0 ||
+		register_mmio(cpu, device->aintc_base, size, &aintc_ops, cpu, &device->aintc_token) != 0) {
+		fprintf(stderr, "ARM926: cannot register ti,cp-intc at %s\n", node->path);
+		return FALSE;
+	}
+	device->aintc_node = node->id;
+	athrill_aintc_reset(&device->aintc);
+	return TRUE;
+}
+
 static std_bool owns_node(void *target, const AthrillDeviceNode *node)
 {
 	CpuType *cpu = target;
@@ -143,7 +200,16 @@ static std_bool owns_node(void *target, const AthrillDeviceNode *node)
 		cpu->target_state.device.cpu_node = node->id;
 		return TRUE;
 	}
-	return node->ops->get_property(node->context, "interrupt-controller", &property, &size) == 0;
+	if (node->ops->get_property(node->context, "interrupt-controller", &property, &size) != 0) {
+		return FALSE;
+	}
+	for (uint32 i = 0; node->ops->get_string(node->context, "compatible", i, &type) == 0; i++) {
+		if (strcmp(type, "ti,cp-intc") == 0) {
+			return register_aintc(cpu, node);
+		}
+	}
+	/* The polled VersatilePB board has a structural interrupt parent. */
+	return TRUE;
 }
 
 static sint32 resolve_irq(void *target, const AthrillDeviceSpecifier *spec, AthrillDeviceIrqLine *line)
@@ -154,7 +220,12 @@ static sint32 resolve_irq(void *target, const AthrillDeviceSpecifier *spec, Athr
 	if (spec->cell_count != 1U) {
 		return -1;
 	}
-	if (provider == cpu->target_state.device.cpu_node ||
+	if (provider == cpu->target_state.device.aintc_node && provider != 0U) {
+		if (spec->cells[0] >= ATHRILL_AINTC_LINES) {
+			return -1;
+		}
+	}
+	else if (provider == cpu->target_state.device.cpu_node ||
 		(spec->provider_compatible && strcmp(spec->provider_compatible, "arm,arm926ej-s") == 0)) {
 		if (spec->cells[0] > 1U) {
 			return -1;
@@ -175,14 +246,23 @@ static sint32 set_irq(void *target, AthrillDeviceIrqLine line, std_bool asserted
 		arm926_set_interrupt(&cpu->cores[0].core, input == 1U, asserted);
 		return 0;
 	}
-	/* A polled peripheral may be wired to a structural controller. */
+	if (provider == cpu->target_state.device.aintc_node) {
+		athrill_aintc_set_line(&cpu->target_state.device.aintc, input, asserted);
+		update_interrupts(cpu);
+	}
 	return 0;
 }
 
 static std_bool irq_is_active(void *target, AthrillDeviceIrqLine line)
 {
 	CpuType *cpu = target;
+	TargetDeviceState *device = &cpu->target_state.device;
+	uint32 input = (uint32)line.value;
 
+	if (device->aintc_node != 0U && (line.value >> 32U) == device->aintc_node &&
+		input < ATHRILL_AINTC_LINES) {
+		return (device->aintc.levels[input / 32U] & (1U << (input % 32U))) != 0;
+	}
 	if (line.value > 1U) {
 		return FALSE;
 	}
@@ -246,6 +326,10 @@ static void destroy(void)
 
 	athrill_device_destroy(device->runtime);
 	device->runtime = NULL;
+	if (device->aintc_node != 0U) {
+		unregister_mmio(&virtual_cpu, device->aintc_token);
+		device->aintc_node = 0;
+	}
 	arm926_clear_cache(&virtual_cpu.cores[0].core);
 }
 
@@ -318,6 +402,10 @@ void device_reset(CpuType *cpu, DeviceClockType *clock)
 
 	clock->clock = 0;
 	device->failed = FALSE;
+	if (device->aintc_node != 0U) {
+		athrill_aintc_reset(&device->aintc);
+		update_interrupts(cpu);
+	}
 	if (device->runtime != NULL && athrill_device_reset(device->runtime) != 0) {
 		fail(device, "device reset failed");
 	}

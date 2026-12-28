@@ -7,7 +7,7 @@ import tempfile
 TEST = Path(__file__).resolve().parent
 
 
-def run(athrill, work, guests, module=None):
+def run(athrill, work, guests, module=None, board="insn"):
     command = [str(athrill)]
     consoles = []
     for number, (image, clocks) in enumerate(guests):
@@ -15,8 +15,8 @@ def run(athrill, work, guests, module=None):
         command += ["--machine"]
         if module:
             command += ["--cpu", str(module)]
-        command += ["-c1", "-m", str(TEST / "insn/memory.txt"),
-                    "-d", str(TEST / "insn/device.txt"), "-t", str(clocks),
+        command += ["-c1", "-m", str(TEST / board / "memory.txt"),
+                    "-d", str(TEST / board / "device.txt"), "-t", str(clocks),
                     "--console-log", str(console), "--log", str(work / f"log-{number}"),
                     str(image)]
         consoles.append(console)
@@ -33,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("athrill", type=Path)
     parser.add_argument("--module", type=Path)
+    parser.add_argument("--irq", type=Path, nargs=2, metavar=("ELF", "BOARD"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -45,6 +46,14 @@ def main():
         if run(args.athrill.resolve(), work, guests, module) != reference:
             raise SystemExit("Concurrent records differ from standalone runs")
         print(f"Two machines with {module.name if module else 'built-in CPU'} matched both records")
+        if args.irq:
+            elf, board = args.irq
+            (work / "ev3.dtb").write_bytes(board.read_bytes())
+            guest = (elf.resolve(), 100_000)
+            reference = run(args.athrill.resolve(), work, [guest], board="irq")
+            if b"!" in reference[0] or run(args.athrill.resolve(), work, [guest, guest], module, "irq") != reference * 2:
+                raise SystemExit("Concurrent EV3 interrupt records differ or contain errors")
+            print("Two EV3 machines matched the standalone interrupt record")
 
 
 if __name__ == "__main__":

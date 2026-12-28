@@ -105,6 +105,10 @@ static void idle(void)
 				}
 			}
 			CHECK(core.is_halt == (skip != 0));
+			if (skip) {
+				/* A device tick without an interrupt must preserve the phase. */
+				CHECK(arm926_clock(&core, 2) == STD_E_OK && core.is_halt);
+			}
 			arm926_set_interrupt(&core, FALSE, TRUE);
 			CHECK(arm926_clock(&core, event) == STD_E_OK && core.state.r[15] == 0x18);
 			record[skip] = core.state.r[14];

@@ -108,12 +108,24 @@ void cpu_init(void)
 	cpu_reset(0);
 }
 
+static uint32 boot_parameter(const char *name)
+{
+	uint32 value = 0;
+
+	if (cpuemu_get_devcfg_value(name, &value) != STD_E_OK) {
+		(void)cpuemu_get_devcfg_value_hex(name, &value);
+	}
+	return value;
+}
+
 void cpu_reset(CoreIdType id)
 {
 	TargetCoreType *core = &virtual_cpu.cores[id].core;
 	uint32 skip = 0;
 
 	arm926_reset(core);
+	core->state.r[1] = boot_parameter("DEVICE_CONFIG_ARM926_MACHINE_NUMBER");
+	core->state.r[2] = boot_parameter("DEVICE_CONFIG_ARM926_PARAMETERS_ADDRESS");
 	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_SKIP_CLOCK", &skip);
 	core->spin_enabled = skip == 1U;
 }
