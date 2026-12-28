@@ -133,10 +133,30 @@ ctest --test-dir build --output-on-failure
 python3 test/system/benchmark.py build/athrill3
 ```
 
-The machines tests compare the instruction and system records from separate
-runs with those from two machines in one process. The module test loads
-`athrill-cpu-arm926.so` for both machines. The benchmark runs 100 million
+With `-DATHRILL_ENABLE_MULTI_INSTANCE=ON`, `athrill3 --machine <options>
+--machine <options>` runs two machines in one process. For the CPU module,
+put `--cpu build/athrill-cpu-arm926.so` after each `--machine`.
+The machines tests compare the instruction, system, interrupt and
+`test/hello` console records with separate runs. With `-DARM926_TRACE=ON`
+they also compare each machine's trace. The benchmark runs 100 million
 clocks three times with the MMU on, including process startup in elapsed time.
+
+## Device plugins
+
+In the device file, add `DEVICE_CONFIG_DEVICE_PLUGIN_<n> <compatible>=<path>`
+from 0 without a gap, up to eight entries. Write the compatible's comma as
+`%2C` because Athrill's configuration uses commas. For example
+
+```text
+DEVICE_CONFIG_DEVICE_PLUGIN_0 hakoniwa%2Csensor-device=/path/to/athrill_hakoniwa_sensor.so
+```
+
+The models can read the device file's strings and decimal numbers through
+`host_value`. `ATHRILL_MACHINE_INDEX` starts at 0. `ATHRILL_MACHINE_INDEPENDENT`
+is 1 for a machine started with `--machine` and 0 for a process.
+`ATHRILL_MACHINE_STOP_REQUESTED` is 1 when the machine has been asked to stop.
+For several machines the library must export
+`athrill_device_plugin_multi_instance_v1` with value 1.
 
 ## ARMv5 system behavior
 

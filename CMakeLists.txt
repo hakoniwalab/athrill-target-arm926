@@ -73,7 +73,9 @@ set(ARM926_SOURCES
   src/cpu/exec/arm_memory.c
   src/cpu/exec/arm_wait.c
   src/cpu/exec/arm_gen.c
-  src/device/device.c)
+  src/device/device.c
+  src/device/device_host.c
+  src/device/device_tree.c)
 set_source_files_properties(${ARM926_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 add_library(athrill_arm926_cpu STATIC ${ARM926_SOURCES} "${ATHRILL_SRC_DIR}/lib/dbg_log.c")
 arm926_target(athrill_arm926_cpu)
@@ -138,10 +140,17 @@ if(BUILD_TESTING)
   set(ev3_board "${ATHRILL_DEVICE_DIR}/boards/lego-ev3/ev3.dtb")
   add_test(NAME irq COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/irq/boot.py"
     $<TARGET_FILE:athrill3> "${irq_guest}" "${ev3_board}")
+  add_library(arm926_test_plugin MODULE test/host_values.c)
+  target_compile_definitions(arm926_test_plugin PRIVATE ATHRILL_DEVICE_STANDALONE_TYPES)
+  target_include_directories(arm926_test_plugin PRIVATE "${ATHRILL_DEVICE_DIR}/include")
+  target_compile_options(arm926_test_plugin PRIVATE -Wall -Wextra)
+  add_dependencies(arm926_test_plugin athrill_hakoniwa_sensor)
+  add_test(NAME plugins COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/plugins.py"
+    $<TARGET_FILE:athrill3> "${ev3_board}" $<TARGET_FILE:athrill_hakoniwa_sensor> $<TARGET_FILE:arm926_test_plugin>)
   if(ATHRILL_ENABLE_MULTI_INSTANCE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     set(machines "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py" $<TARGET_FILE:athrill3>
-      --irq "${irq_guest}" "${ev3_board}")
+      --irq "${irq_guest}" "${ev3_board}" --plugin $<TARGET_FILE:arm926_test_plugin>)
     add_test(NAME machines COMMAND ${machines})
     set_tests_properties(machines PROPERTIES TIMEOUT 120)
     if(ATHRILL_BUILD_CPU_MODULE)
