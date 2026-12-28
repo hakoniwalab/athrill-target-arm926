@@ -281,6 +281,53 @@ static uint64 frequency(void *target)
 	return (uint64)cpuemu_get_cpu_frequency() * 1000000U;
 }
 
+/* DMA of a device model: one access of 1, 2 or 4 bytes, as by the CPU. */
+static sint32 memory_read(void *target, uint64 address, void *data, uint32 size)
+{
+	TargetCoreType *core = &((CpuType *)target)->cores[0].core;
+	uint8 *host = arm926_window(core, (uint32)address, size, FALSE);
+	uint32 value = 0;
+
+	if (host != NULL) {
+		memcpy(data, host, size);
+		return 0;
+	}
+	if (size > sizeof(value) || arm926_read(core, (uint32)address, size, &value) != STD_E_OK) {
+		return -1;
+	}
+	memcpy(data, &value, size);
+	return 0;
+}
+
+static sint32 memory_write(void *target, uint64 address, const void *data, uint32 size)
+{
+	TargetCoreType *core = &((CpuType *)target)->cores[0].core;
+	uint8 *host = arm926_window(core, (uint32)address, size, TRUE);
+	uint32 value = 0;
+
+	if (host != NULL) {
+		memcpy(host, data, size);
+		return 0;
+	}
+	if (size > sizeof(value)) {
+		return -1;
+	}
+	memcpy(&value, data, size);
+	return arm926_write(core, (uint32)address, size, value) == STD_E_OK ? 0 : -1;
+}
+
+static sint32 host_value(void *target, const char *name, const char **value)
+{
+	char *text = NULL;
+
+	(void)target;
+	if (cpuemu_get_devcfg_string(name, &text) != STD_E_OK) {
+		return -1;
+	}
+	*value = text;
+	return 0;
+}
+
 static sint32 console_write(void *target, uint32 channel, uint8 data)
 {
 	(void)target;
@@ -315,6 +362,9 @@ static const AthrillDeviceTargetOps target_ops = {
 	.owns_node = owns_node,
 	.time_now = time_now,
 	.time_frequency_hz = frequency,
+	.memory_read = memory_read,
+	.memory_write = memory_write,
+	.host_value = host_value,
 	.console_write = console_write,
 	.console_read = console_read,
 	.end_batch = end_batch,
