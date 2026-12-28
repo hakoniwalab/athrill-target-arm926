@@ -8,6 +8,7 @@ build:
 features:
   multi_instance: false
   cpu_module: false
+  robot_runtime: false
 
 validation:
   tests: true

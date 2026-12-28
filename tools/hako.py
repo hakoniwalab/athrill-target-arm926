@@ -22,6 +22,8 @@ COMPONENT_VERSION = "0.1.0"
 # The athrill3 of athrill-target-stm32 goes to the same bin directory.
 INSTALLED_NAME = "athrill3-arm926"
 CPU_MODULE = "athrill-cpu-arm926"
+# The plugin of athrill-device between the EV3 board and a robot of the Hakoniwa Robot Runtime.
+ROBOT_PLUGIN = "athrill_ev3"
 VALID_BUILD_TYPES = {"Debug", "Release", "RelWithDebInfo", "MinSizeRel"}
 SMOKE_CLOCKS = "3000000"
 IMAGE_RUNS = 3
@@ -36,7 +38,7 @@ SIBLINGS = {
 DEFAULT_CONFIG: dict[str, Any] = {
     "version": 1,
     "build": {"type": "Release", "dir": ".hako/build", "parallel": 0},
-    "features": {"multi_instance": False, "cpu_module": False},
+    "features": {"multi_instance": False, "cpu_module": False, "robot_runtime": False},
     "validation": {"tests": True},
     "paths": {f"{name}_root": "../" + name.replace("_", "-") for name in SIBLINGS},
 }
@@ -160,7 +162,7 @@ def resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     parallel = cfg["build"]["parallel"]
     if not isinstance(parallel, int) or isinstance(parallel, bool) or parallel < 0:
         raise ConfigError("build.parallel must be a non-negative integer")
-    for section, key in (("features", "multi_instance"), ("features", "cpu_module"), ("validation", "tests")):
+    for section, key in (("features", "multi_instance"), ("features", "cpu_module"), ("features", "robot_runtime"), ("validation", "tests")):
         if not isinstance(cfg[section][key], bool):
             raise ConfigError(f"{section}.{key} must be true or false")
     if cfg["features"]["cpu_module"] and not cfg["features"]["multi_instance"]:
@@ -230,10 +232,15 @@ def _run(ctx: BuildContext, command: list[str]) -> None:
         subprocess.run(command, cwd=ctx.repo_root, check=True)
 
 
-def configure_command(ctx: BuildContext) -> list[str]:
+def configure_command(ctx: BuildContext, install_dir: Path | None = None) -> list[str]:
     if ctx.platform_name == "windows":
         raise ConfigError("Windows is not supported yet")
     command = ["cmake", "--fresh", "-S", ".", "-B", str(ctx.build_dir)]
+    if ctx.cfg["features"]["robot_runtime"]:
+        # Without --install-dir, CMake looks in CMAKE_PREFIX_PATH of the environment.
+        command.append("-DATHRILL_DEVICE_WITH_ROBOT_RUNTIME=ON")
+        if install_dir:
+            command.append(f"-DCMAKE_PREFIX_PATH={install_dir}")
     return command + [
         f"-DCMAKE_BUILD_TYPE={ctx.cfg['build']['type']}",
         f"-DATHRILL_SOURCE_DIR={ctx.siblings['athrill']}",
@@ -246,17 +253,19 @@ def configure_command(ctx: BuildContext) -> list[str]:
     ]
 
 
-def configure(ctx: BuildContext) -> None:
-    _run(ctx, configure_command(ctx))
+def configure(ctx: BuildContext, install_dir: Path | None = None) -> None:
+    _run(ctx, configure_command(ctx, install_dir))
     write_resolved(ctx)
 
 
-def build(ctx: BuildContext) -> None:
-    configure(ctx)
+def build(ctx: BuildContext, install_dir: Path | None = None) -> None:
+    configure(ctx, install_dir)
     # The test programs are for `test`.
     command = ["cmake", "--build", str(ctx.build_dir), "--target", "athrill3"]
     if ctx.cfg["features"]["cpu_module"]:
         command.append(CPU_MODULE)
+    if ctx.cfg["features"]["robot_runtime"]:
+        command.append(ROBOT_PLUGIN)
     _run(ctx, command + ["--parallel", str(ctx.cfg["build"]["parallel"] or os.cpu_count() or 2)])
 
 
@@ -442,6 +451,8 @@ def write_receipt(ctx: BuildContext, install_dir: Path) -> Path:
     ]
     if ctx.cfg["features"]["cpu_module"]:
         lines += [f"  - path: {_yaml_scalar(f'lib/{CPU_MODULE}.so')}", "    kind: runtime"]
+    if ctx.cfg["features"]["robot_runtime"]:
+        lines += [f"  - path: {_yaml_scalar(f'lib/{ROBOT_PLUGIN}.so')}", "    kind: runtime"]
     lines.append(f"resolved_manifest: {_yaml_scalar(resolved.as_posix())}")
     receipt = receipts / f"{COMPONENT_ID}.yaml"
     if not ctx.dry_run:
@@ -467,6 +478,10 @@ def install(ctx: BuildContext, install_dir: Path) -> None:
             module = f"{CPU_MODULE}.so"
             (install_dir / "lib").mkdir(parents=True, exist_ok=True)
             shutil.copy2(ctx.build_dir / module, install_dir / "lib" / module)
+        if ctx.cfg["features"]["robot_runtime"]:
+            plugin = f"{ROBOT_PLUGIN}.so"
+            (install_dir / "lib").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ctx.build_dir / "athrill-device" / plugin, install_dir / "lib" / plugin)
     print(f"Receipt: {write_receipt(ctx, install_dir)}")
 
 
@@ -490,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Business Pack build entry point for Athrill ARM926EJ-S")
     parser.add_argument("--config", help="build manifest (default: repository root/hakoniwa-build.yaml)")
     parser.add_argument("--build-dir", help="override build.dir")
-    parser.add_argument("--install-dir", help="install prefix (required for install, optional for smoke)")
+    parser.add_argument("--install-dir", help="install prefix (required for install, optional for smoke; the Robot Runtime of configure and build)")
     parser.add_argument("--image", help="smoke: start this kernel image instead of test/hello")
     parser.add_argument("--sdcard", help="smoke --image: card image, copied for each run")
     parser.add_argument("--buttons", help="smoke --image: timed presses, such as 3500:centre:down,3650:centre:up")
@@ -508,18 +523,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if doctor(ctx) else 1
         if ctx.platform_name == "windows":
             raise ConfigError("Windows is not supported yet")
+        prefix = Path(args.install_dir).resolve() if args.install_dir else None
         if args.operation == "install":
-            if not args.install_dir:
+            if not prefix:
                 raise ConfigError("install requires --install-dir")
-            install(ctx, Path(args.install_dir).resolve())
+            install(ctx, prefix)
         elif args.operation == "smoke":
-            prefix = Path(args.install_dir).resolve() if args.install_dir else None
             if args.image:
                 smoke_image(ctx, prefix, args)
             else:
                 smoke(ctx, prefix)
+        elif args.operation == "test":
+            test(ctx)
         else:
-            {"configure": configure, "build": build, "test": test}[args.operation](ctx)
+            {"configure": configure, "build": build}[args.operation](ctx, prefix)
         return 0
     except (ConfigError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

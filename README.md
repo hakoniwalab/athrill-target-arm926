@@ -50,6 +50,10 @@ Docker image as `test/irq/build.sh`. The install includes the emulator,
 the boot tool and a Component Receipt in `share/hakoniwa/receipts`.
 Set `features.multi_instance` to true to run several machines. With
 `features.cpu_module` also true, the build installs `lib/athrill-cpu-arm926.so`.
+With `features.robot_runtime` true the build finds the Hakoniwa Robot Runtime
+in `--install-dir` and installs `lib/athrill_ev3.so` there. This plugin connects
+the EV3 board to a robot. Its settings are in the README of athrill-device's
+`boards/lego-ev3`.
 
 ### Start your own uImage
 

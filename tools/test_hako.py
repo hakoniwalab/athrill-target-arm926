@@ -60,6 +60,15 @@ class HakoTest(unittest.TestCase):
         self.assertIn("-DATHRILL_ENABLE_MULTI_INSTANCE=ON", command)
         self.assertIn("-DATHRILL_BUILD_CPU_MODULE=ON", command)
 
+    def test_robot_runtime_builds_and_installs_the_plugin(self) -> None:
+        self.assertNotIn("ROBOT_RUNTIME", "\n".join(hako.configure_command(self.context("linux"))))
+        ctx = self.context("linux", "features:\n  robot_runtime: true\n")
+        prefix = self.root / "prefix"
+        command = hako.configure_command(ctx, prefix)
+        self.assertIn("-DATHRILL_DEVICE_WITH_ROBOT_RUNTIME=ON", command)
+        self.assertIn(f"-DCMAKE_PREFIX_PATH={prefix}", command)
+        self.assertIn('  - path: "lib/athrill_ev3.so"', hako.write_receipt(ctx, prefix).read_text(encoding="utf-8"))
+
     def test_recipe_overrides_the_sibling_roots(self) -> None:
         with mock.patch.dict(os.environ, ATHRILL_DEVICE_ROOT=str(self.root / "device")):
             ctx = self.context("linux")
