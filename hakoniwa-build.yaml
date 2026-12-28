@@ -1,0 +1,20 @@
+version: 1
+
+build:
+  type: Release
+  dir: .hako/build
+  parallel: 0
+
+features:
+  multi_instance: false
+  cpu_module: false
+  robot_runtime: false
+
+validation:
+  tests: true
+
+paths:
+  athrill_root: ../athrill
+  athrill_arm_common_root: ../athrill-arm-common
+  athrill_device_root: ../athrill-device
+  libyaml_root: ../libyaml
