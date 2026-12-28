@@ -1,0 +1,4 @@
+# The commits of the other repositories that main builds from. The CI reads this file.
+athrill 0a670d7965bc93b91b12f35cd37007f692992a91
+athrill-arm-common 83a26b62db01d87c1fea5fba2ca4c30bc0903d7d
+athrill-device d4ff4b17ddbd1f478d35c0ed96ebd67cae3dbe3f
