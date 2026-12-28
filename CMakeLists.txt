@@ -121,6 +121,7 @@ if(BUILD_TESTING)
   set_tests_properties(insn PROPERTIES TIMEOUT 120)
   add_test(NAME system COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run.sh" $<TARGET_FILE:athrill3> system)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME test_hako COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_hako.py")
   set(irq_guest "${CMAKE_CURRENT_SOURCE_DIR}/test/irq/irq.elf")
   set(ev3_board "${ATHRILL_DEVICE_DIR}/boards/lego-ev3/ev3.dtb")
   add_test(NAME irq COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/irq/boot.py"

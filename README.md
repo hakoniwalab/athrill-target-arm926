@@ -19,6 +19,51 @@ cmake --build build -j
 ctest --test-dir build -R '^unit$' --output-on-failure
 ```
 
+## Business Pack build
+
+The `athrill-arm926-build` recipe uses `tools/hako.py` on macOS and Linux.
+For a standalone build, put a libyaml source checkout beside the other
+three dependencies. The four `*_ROOT` environment variables corresponding
+to the paths in `hakoniwa-build.yaml` override those paths.
+
+```sh
+python3 tools/hako.py doctor
+python3 tools/hako.py build
+python3 tools/hako.py test
+python3 tools/hako.py install --install-dir ../install
+test/hello/build.sh
+python3 tools/hako.py smoke --install-dir ../install
+```
+
+The smoke test uses the EV3 board from athrill-device. It checks for one
+line on UART1 and the clock limit. The guest build uses the same local
+Docker image as `test/irq/build.sh`. The install includes the emulator,
+the boot tool and a Component Receipt in `share/hakoniwa/receipts`.
+Set `features.multi_instance` to true to run several machines. With
+`features.cpu_module` also true, the build installs `lib/athrill-cpu-arm926.so`.
+
+### Start your own uImage
+
+From this checkout, set `prefix` to the install directory. For a recipe
+build, use `work/recipes/athrill-arm926-build/install` under the Business
+Pack root. Use an absolute path for the image if it is elsewhere.
+
+```sh
+prefix=../install
+board="${ATHRILL_DEVICE_ROOT:-../athrill-device}/boards/lego-ev3/ev3.dtb"
+cp "$board" ev3.dtb
+"$prefix/bin/athrill3-arm926-boot" "$prefix/bin/athrill3-arm926" \
+  -m test/irq/memory.txt -d test/irq/device.txt -t 300000000 uImage
+```
+
+`python3 tools/hako.py smoke --image uImage` does the same three times and
+fails if the outputs differ.
+
+The first argument to the boot tool selects the emulator. The device
+file looks for `ev3.dtb` in the current directory. See
+[AM1808 board and kernel images](#am1808-board-and-kernel-images) for
+the image format, RAM ranges and boot registers.
+
 For regeneration, set `ATHRILL_INSTRUCTIONS_JSON` to the absolute path of
 the AARCHMRS `Instructions.json` used by the armv8a target. The wrapper
 uses `rules_armv5te.py` in arm-common. The source hash and the Arm licence
