@@ -29,6 +29,7 @@ typedef struct {
 
 struct DecodePage;
 
+/* C++ files of the core use this structure too: in C, bool is an int here. */
 typedef struct TargetCoreTypeTag {
 	CoreIdType core_id;
 	ArmV5State state;
@@ -39,18 +40,18 @@ typedef struct TargetCoreTypeTag {
 	uint32 warning_capacity;
 	uint32 idle_pc;
 	uint64 idle_clock;
-	bool idle_candidate;
-	bool idle_loop;
-	bool spin_enabled;
-	bool irq;
-	bool fiq;
+	std_bool idle_candidate;
+	std_bool idle_loop;
+	std_bool spin_enabled;
+	std_bool irq;
+	std_bool fiq;
 	ArmV5Exception exception;
 	uint32 next_pc;
 	struct DecodePage *pages[ARM926_CACHE_SLOTS];
 	const char *fault;
 	uint32 fault_address;
-	bool is_halt;
-	bool device_accessed;
+	std_bool is_halt;
+	std_bool device_accessed;
 } TargetCoreType;
 
 static inline AthrillAddrType cpu_get_pc(const TargetCoreType *core)

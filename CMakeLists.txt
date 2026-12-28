@@ -97,6 +97,10 @@ arm926_target(athrill3)
 set(ARM926_EXECUTABLE_LIBRARIES athrill_main athrill_cui athrill_arm926_cpu
   athrill_arm926_device athrill_bus athrill_loader athrill_mpu athrill_std athrill_arm926_config)
 target_link_libraries(athrill3 PRIVATE ${ARM926_EXECUTABLE_LIBRARIES})
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # C and C++ share the CPU structures: a different layout is an error.
+  target_link_options(athrill3 PRIVATE -Werror=lto-type-mismatch)
+endif()
 if(ATHRILL_BUILD_CPU_MODULE)
   athrill_add_cpu_module(athrill-cpu-arm926 ${ARM926_EXECUTABLE_LIBRARIES})
   arm926_target(athrill-cpu-arm926)
