@@ -316,16 +316,34 @@ static sint32 memory_write(void *target, uint64 address, const void *data, uint3
 	return arm926_write(core, (uint32)address, size, value) == STD_E_OK ? 0 : -1;
 }
 
-static sint32 host_value(void *target, const char *name, const char **value)
+static sint32 number_as_text(DeviceNumber *numbers, const char *key, const char **value)
 {
-	char *text = NULL;
+	uint32 number;
 
-	(void)target;
-	if (cpuemu_get_devcfg_string(name, &text) != STD_E_OK) {
+	if (cpuemu_get_devcfg_value(key, &number) != STD_E_OK || strlen(key) >= sizeof(numbers[0].key)) {
 		return -1;
 	}
-	*value = text;
-	return 0;
+	for (uint32 i = 0; i < DEVICE_NUMBERS_MAX; i++) {
+		if (numbers[i].key[0] == '\0' || strcmp(numbers[i].key, key) == 0) {
+			snprintf(numbers[i].key, sizeof(numbers[i].key), "%s", key);
+			snprintf(numbers[i].text, sizeof(numbers[i].text), "%u", number);
+			*value = numbers[i].text;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static sint32 host_value(void *target, const char *name, const char **value)
+{
+	CpuType *cpu = target;
+	char *text = NULL;
+
+	if (cpuemu_get_devcfg_string(name, &text) == STD_E_OK) {
+		*value = text;
+		return 0;
+	}
+	return number_as_text(cpu->target_state.device.numbers, name, value);
 }
 
 static sint32 console_write(void *target, uint32 channel, uint8 data)
