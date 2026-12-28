@@ -287,31 +287,47 @@ def write_board(ctx: BuildContext, config: Path, extra: str = "") -> None:
     config.write_text(f"DEVICE_CPU_FREQ 300\nDEVICE_CONFIG_DEVICE_TREE ev3.dtb\n{extra}", encoding="utf-8")
 
 
-def smoke_image(ctx: BuildContext, install_dir: Path | None, image: Path, clocks: int) -> None:
-    """Starts a kernel image IMAGE_RUNS times. The outputs must be equal."""
+def smoke_image(ctx: BuildContext, install_dir: Path | None, args: argparse.Namespace) -> None:
+    """Starts a kernel image IMAGE_RUNS times. The console and the LCD must be equal."""
+    image = Path(args.image).resolve()
     executable = install_dir / "bin" / INSTALLED_NAME if install_dir else ctx.build_dir / "athrill3"
     boot = install_dir / "bin" / f"{INSTALLED_NAME}-boot" if install_dir else ctx.repo_root / "tools" / "boot.py"
     config = ctx.build_dir / "image-device.txt"
     command = [
         sys.executable, str(boot), str(executable), "-m", str(ctx.repo_root / "test" / "irq" / "memory.txt"),
-        "-d", str(config), "-t", str(clocks), str(image),
+        "-d", str(config), "-t", str(args.clocks), str(image),
     ]
     print("+", " ".join(command), flush=True)
     if ctx.dry_run:
         return
-    write_board(ctx, config, "DEBUG_FUNC_ENABLE_SKIP_CLOCK 1\n")
-    outputs = []
+    extra = "DEBUG_FUNC_ENABLE_SKIP_CLOCK 1\nDEVICE_CONFIG_LCD_FILE image-lcd\n"
+    environment = dict(os.environ)
+    if args.sdcard:
+        extra += "DEVICE_CONFIG_SDCARD_IMAGE image-card.img\n"
+    if args.buttons:
+        # The configuration reader splits at commas and colons.
+        extra += "DEVICE_CONFIG_BUTTON_EVENTS {ATHRILL_BUTTONS}\n"
+        environment["ATHRILL_BUTTONS"] = args.buttons
+    write_board(ctx, config, extra)
+    records = []
     for run in range(IMAGE_RUNS):
-        result = subprocess.run(command, cwd=ctx.build_dir, capture_output=True, check=False, timeout=600)
+        for frame in ctx.build_dir.glob("image-lcd-*.pgm"):
+            frame.unlink()
+        if args.sdcard:
+            shutil.copyfile(args.sdcard, ctx.build_dir / "image-card.img")
+        result = subprocess.run(command, cwd=ctx.build_dir, env=environment, capture_output=True, check=False, timeout=600)
         output = result.stdout + result.stderr
-        if result.returncode != 1 or f"EXIT for timeout({clocks}).".encode() not in output:
+        if result.returncode != 1 or f"EXIT for timeout({args.clocks}).".encode() not in output:
             print(output.decode("utf-8", "replace"))
             raise ConfigError(f"image smoke failed: run {run + 1} did not reach the clock limit")
-        outputs.append(output)
-    print(outputs[0].decode("utf-8", "replace"))
-    if any(output != outputs[0] for output in outputs):
-        raise ConfigError("image smoke failed: the outputs of the runs differ")
-    print(f"PASS image smoke: {IMAGE_RUNS} equal outputs, SHA-256 {hashlib.sha256(outputs[0]).hexdigest()}")
+        frames = [frame.read_bytes() for frame in sorted(ctx.build_dir.glob("image-lcd-*.pgm"))]
+        records.append((output, frames))
+    output, frames = records[0]
+    print(output.decode("utf-8", "replace"))
+    if any(record != records[0] for record in records):
+        raise ConfigError("image smoke failed: the runs differ")
+    print(f"LCD: {len(frames)} pictures in {ctx.build_dir}/image-lcd-*.pgm, SHA-256 {hashlib.sha256(b''.join(frames)).hexdigest()}")
+    print(f"PASS image smoke: {IMAGE_RUNS} equal runs, SHA-256 of the console {hashlib.sha256(output).hexdigest()}")
 
 
 def smoke(ctx: BuildContext, install_dir: Path | None = None) -> None:
@@ -476,6 +492,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-dir", help="override build.dir")
     parser.add_argument("--install-dir", help="install prefix (required for install, optional for smoke)")
     parser.add_argument("--image", help="smoke: start this kernel image instead of test/hello")
+    parser.add_argument("--sdcard", help="smoke --image: card image, copied for each run")
+    parser.add_argument("--buttons", help="smoke --image: timed presses, such as 3500:centre:down,3650:centre:up")
     parser.add_argument("--clocks", type=int, default=300000000, help="smoke --image: clock limit of a run")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("operation", choices=("doctor", "configure", "build", "test", "install", "smoke"))
@@ -497,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.operation == "smoke":
             prefix = Path(args.install_dir).resolve() if args.install_dir else None
             if args.image:
-                smoke_image(ctx, prefix, Path(args.image).resolve(), args.clocks)
+                smoke_image(ctx, prefix, args)
             else:
                 smoke(ctx, prefix)
         else:

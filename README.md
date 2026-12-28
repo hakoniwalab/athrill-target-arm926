@@ -57,7 +57,13 @@ cp "$board" ev3.dtb
 ```
 
 `python3 tools/hako.py smoke --image uImage` does the same three times and
-fails if the outputs differ.
+fails if the console or the LCD pictures differ. Add `--sdcard card.img` for
+a card and `--buttons 3500:centre:down,3650:centre:up` to press a button at
+a simulated time in milliseconds.
+
+To see the LCD, add `DEVICE_CONFIG_SCREEN_VNC_PORT 5900` to the device file
+and open `127.0.0.1:5900` in a VNC viewer. The arrows, Enter and Esc are the
+buttons. `DEBUG_FUNC_REAL_TIME 1` keeps the run from getting ahead of real time.
 
 The first argument to the boot tool selects the emulator. The device
 file looks for `ev3.dtb` in the current directory. See
