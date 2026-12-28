@@ -50,9 +50,11 @@ bin/athrill3-arm926-boot bin/athrill3-arm926 -m memory.txt -d device.txt -t 3000
 `BUILD-INFO.txt` has the commits and options of the build. The licences are in
 `LICENSE` and `LICENSE.*`.
 
-**macOS Gatekeeper blocks `athrill3-arm926`.** After the first launch attempt,
-open **System Settings > Privacy & Security** and choose **Open Anyway** for
-the blocked program. You can also [build from source](#build).
+The program from the `curl` commands above starts directly. **If you download
+the archive with a browser, macOS Gatekeeper may block `athrill3-arm926`.**
+After the first launch attempt, open **System Settings > Privacy & Security**
+and choose **Open Anyway** for the blocked program. You can also
+[build from source](#build).
 [Apple's Gatekeeper instructions](https://support.apple.com/en-us/102445)
 
 ## Build
