@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef ARM926_TRACE
+#include "trace.h"
+#endif
 
 typedef struct {
 	uint32 insn;
@@ -229,9 +232,15 @@ bool arm926_pending(const TargetCoreType *core)
 static void enter(TargetCoreType *core, ArmV5Exception exception)
 {
 	core->idle_candidate = FALSE;
+	core->wait.end = 0;
 	core->idle_loop = FALSE;
 	core->is_halt = FALSE;
 	arm_v5_enter(&core->state, exception);
+#ifdef ARM926_TRACE
+	if (exception == ARM_V5_IRQ || exception == ARM_V5_FIQ) {
+		arm926_trace_interrupt(core);
+	}
+#endif
 }
 
 static void check_idle(TargetCoreType *core, uint32 pc, uint32 insn)
@@ -267,6 +276,11 @@ Std_ReturnType arm926_execute(TargetCoreType *core, uint32 insn)
 		core->state.r[15] = core->next_pc;
 		if (core->spin_enabled) {
 			check_idle(core, pc, passed ? insn : 0);
+			/* A recent load only selects candidates. Verify the next iteration. */
+			if (core->wait.end || (core->next_pc != pc + 4U && core->next_pc < pc &&
+				pc - core->next_pc < 32U && core->wait.last_load - core->next_pc < pc - core->next_pc)) {
+				arm926_wait_step(core, pc, passed ? insn : 0);
+			}
 		}
 	}
 	if (err == STD_E_INVALID) {

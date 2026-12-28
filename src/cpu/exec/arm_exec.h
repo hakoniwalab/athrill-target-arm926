@@ -11,6 +11,7 @@ void arm926_reset(TargetCoreType *core);
 void arm926_clear_cache(TargetCoreType *core);
 Std_ReturnType arm926_clock(TargetCoreType *core, uint64 clock);
 Std_ReturnType arm926_step(TargetCoreType *core);
+void arm926_wait_step(TargetCoreType *core, uint32 pc, uint32 insn);
 Std_ReturnType arm926_change_mode(TargetCoreType *core, uint32 mode);
 Std_ReturnType arm926_mrs(TargetCoreType *core, uint32 rd, bool saved);
 Std_ReturnType arm926_msr(TargetCoreType *core, bool saved, uint32 mask, uint32 value);
@@ -44,6 +45,12 @@ static inline Std_ReturnType arm926_access(TargetCoreType *core, uint32 address,
 	Arm926TlbEntry *table = access == ARM_V5_EXECUTE ? core->instruction_tlb : core->data_tlb;
 	Arm926TlbEntry *entry = &table[(address >> 10U) % ARM926_TLB_SLOTS];
 
+	if (access == ARM_V5_READ) {
+		core->wait.last_load = core->state.r[15];
+	}
+	else if (access == ARM_V5_WRITE) {
+		core->wait.last_load = UINT32_MAX;
+	}
 	/* Include the alignment bits in the comparison only when A is set. */
 	uint32 mask = ~ARM926_TLB_MASK;
 	if (core->state.sctlr & SCTLR_ALIGNMENT) {

@@ -29,6 +29,7 @@ if(NOT EXISTS "${ATHRILL_DEVICE_DIR}/include/athrill_device_if.h")
 endif()
 set(_build_testing "${BUILD_TESTING}")
 set(BUILD_TESTING OFF)
+set(ATHRILL_DEVICE_ENABLE_TICK_SKIP ON CACHE BOOL "Use device tick contracts on ARM926")
 add_subdirectory("${ATHRILL_DEVICE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/athrill-device" EXCLUDE_FROM_ALL)
 set(BUILD_TESTING "${_build_testing}")
 set(ATHRILL_TARGET_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -70,11 +71,18 @@ set(ARM926_SOURCES
   src/cpu/decoder/arm_decode.c
   src/cpu/exec/arm_exec.c
   src/cpu/exec/arm_memory.c
+  src/cpu/exec/arm_wait.c
   src/cpu/exec/arm_gen.c
   src/device/device.c)
 set_source_files_properties(${ARM926_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 add_library(athrill_arm926_cpu STATIC ${ARM926_SOURCES} "${ATHRILL_SRC_DIR}/lib/dbg_log.c")
 arm926_target(athrill_arm926_cpu)
+option(ARM926_TRACE "Hash MMIO writes and interrupt entries for timing tests" OFF)
+if(ARM926_TRACE)
+  target_sources(athrill_arm926_cpu PRIVATE test/unit/trace.c)
+  target_compile_definitions(athrill_arm926_cpu PRIVATE ARM926_TRACE)
+  target_include_directories(athrill_arm926_cpu PRIVATE test/unit)
+endif()
 target_link_libraries(athrill_arm926_cpu PRIVATE athrill_device)
 add_library(athrill_arm926_device STATIC ${ATHRILL_DEVICE_COMMON_SOURCES} ${ATHRILL_DEVICE_THREAD_SOURCES})
 target_include_directories(athrill_arm926_device PRIVATE
@@ -117,7 +125,7 @@ if(BUILD_TESTING)
         --check --common "${ATHRILL_ARM_COMMON_DIR}" "${ATHRILL_INSTRUCTIONS_JSON}")
   endif()
   add_executable(arm926_unit test/unit/arm926.c src/cpu/decoder/arm_decode.c
-    src/cpu/exec/arm_exec.c src/cpu/exec/arm_memory.c src/cpu/exec/arm_gen.c)
+    src/cpu/exec/arm_exec.c src/cpu/exec/arm_memory.c src/cpu/exec/arm_wait.c src/cpu/exec/arm_gen.c)
   arm926_target(arm926_unit)
   target_compile_options(arm926_unit PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND arm926_unit)

@@ -3,6 +3,15 @@
 This Athrill target runs A32 code for one ARM926EJ-S on a 32-bit bus.
 It starts in Supervisor mode with IRQ and FIQ masked. Each instruction
 takes one clock. A batch ends at a device access, a halt or the clock limit.
+With `DEBUG_FUNC_ENABLE_SKIP_CLOCK 1`, a device can declare a read stable
+until the next event. A short polling loop that repeats its registers and
+flags can then advance by whole iterations within the current batch.
+The target also uses device tick deadlines and treats a branch to itself
+as an interruptible halt. Set `DEVICE_CONFIG_DEVICE_TICK_SKIP 0` or
+`DEVICE_CONFIG_SPIN_HALT 0` to turn off the respective optimization.
+The optional `-DARM926_TRACE=ON` test build reports a hash of MMIO writes
+and interrupt entries, elapsed clocks and clocks skipped in polling loops.
+
 The decoder caches instructions by 4 KiB page and checks the memory word
 on every fetch, including when a program rewrites its own code.
 

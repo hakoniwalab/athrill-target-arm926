@@ -5,6 +5,7 @@
 #include "mpu.h"
 #include "std_cpu_ops.h"
 #include "arm_exec.h"
+#include "arm_wait.h"
 #include "concrete_executor/target/dbg_target_cpu.h"
 #include <stdlib.h>
 
@@ -45,21 +46,28 @@ Std_ReturnType arm926_read(TargetCoreType *core, uint32 address, uint32 size, ui
 	uint8 byte = 0;
 	uint16 half = 0;
 	Std_ReturnType err;
+	std_bool previous = core->stable_read;
 
 	if (!device_address(address, size)) {
 		return STD_E_SEGV;
 	}
-	core->device_accessed = TRUE;
+	core->stable_read = FALSE;
 	if (size == 4U) {
-		return bus_get_data32(core->core_id, address, value);
+		err = bus_get_data32(core->core_id, address, value);
 	}
-	if (size == 2U) {
+	else if (size == 2U) {
 		err = bus_get_data16(core->core_id, address, &half);
 		*value = half;
-		return err;
 	}
-	err = bus_get_data8(core->core_id, address, &byte);
-	*value = byte;
+	else {
+		err = bus_get_data8(core->core_id, address, &byte);
+		*value = byte;
+	}
+	if (!core->stable_read || err != STD_E_OK || !core->spin_enabled) {
+		core->device_accessed = TRUE;
+	}
+	/* A nested DMA access must not certify its caller's read. */
+	core->stable_read = previous;
 	return err;
 }
 
@@ -130,7 +138,7 @@ void cpu_reset(CoreIdType id)
 	core->spin_enabled = skip == 1U;
 }
 
-static Std_ReturnType supply(CpuType *cpu, CoreIdType id, uint64 clock)
+Std_ReturnType arm926_supply(CpuType *cpu, CoreIdType id, uint64 clock)
 {
 	CpuCoreType *current = &cpu->cores[id];
 	TargetCoreType *core = &current->core;
@@ -153,30 +161,12 @@ static Std_ReturnType supply(CpuType *cpu, CoreIdType id, uint64 clock)
 
 Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType id)
 {
-	return supply(cpu, id, cpuemu_get_clock());
+	return arm926_supply(cpu, id, cpuemu_get_clock());
 }
 
 Std_ReturnType cpu_supply_clock(CoreIdType id)
 {
 	return cpu_supply_clock_for(&virtual_cpu, id);
-}
-
-Std_ReturnType cpu_supply_clocks_for(CpuType *cpu, CoreIdType id, uint64 max_clocks, uint64 *clock, uint64 *executed)
-{
-	TargetCoreType *core = &cpu->cores[id].core;
-	Std_ReturnType err = STD_E_OK;
-
-	*executed = 0;
-	while (*executed < max_clocks && !core->is_halt && !core->device_accessed) {
-		(*clock)++;
-		(*executed)++;
-		err = supply(cpu, id, *clock);
-		if (err != STD_E_OK) {
-			break;
-		}
-	}
-	core->device_accessed = FALSE;
-	return err;
 }
 
 Std_ReturnType cpu_supply_clocks(CoreIdType id, uint64 max_clocks, uint64 *clock, uint64 *executed)

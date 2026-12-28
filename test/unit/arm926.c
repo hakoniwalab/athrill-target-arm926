@@ -1,4 +1,5 @@
 #include "arm_exec.h"
+#include "arm_wait.h"
 #include "std_errno.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,6 +7,9 @@
 
 static TargetCoreType core;
 static uint8 memory[65536];
+static uint32 reads;
+static uint32 device_value;
+static bool stable;
 
 static void check(bool passed, const char *expression, int line)
 {
@@ -19,6 +23,14 @@ static void check(bool passed, const char *expression, int line)
 
 Std_ReturnType arm926_read(TargetCoreType *cpu, uint32 address, uint32 size, uint32 *value)
 {
+	if (address == 0x10000) {
+		reads++;
+		*value = device_value;
+		if (!stable) {
+			cpu->device_accessed = TRUE;
+		}
+		return STD_E_OK;
+	}
 	if (address == 0xdead0000) {
 		arm926_set_interrupt(cpu, FALSE, TRUE);
 		arm926_set_interrupt(cpu, TRUE, TRUE);
@@ -294,6 +306,7 @@ static void cache(void)
 }
 
 #include "system.h"
+#include "wait.h"
 
 int main(void)
 {
@@ -311,5 +324,6 @@ int main(void)
 	decoder();
 	unpredictable();
 	cache();
+	wait_loops();
 	return 0;
 }

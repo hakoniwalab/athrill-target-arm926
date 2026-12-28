@@ -29,6 +29,15 @@ typedef struct {
 
 struct DecodePage;
 
+typedef struct {
+	uint32 last_load;
+	uint32 end;
+	uint32 next;
+	uint32 registers[16];
+	uint32 cpsr;
+	uint32 repeat;
+} Arm926Wait;
+
 /* C++ files of the core use this structure too: in C, bool is an int here. */
 typedef struct TargetCoreTypeTag {
 	CoreIdType core_id;
@@ -52,6 +61,8 @@ typedef struct TargetCoreTypeTag {
 	uint32 fault_address;
 	std_bool is_halt;
 	std_bool device_accessed;
+	std_bool stable_read;
+	Arm926Wait wait;
 } TargetCoreType;
 
 static inline AthrillAddrType cpu_get_pc(const TargetCoreType *core)

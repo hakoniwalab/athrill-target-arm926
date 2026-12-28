@@ -10,6 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef ARM926_TRACE
+#include "trace.h"
+#endif
+
 ATHRILL_MPU_MAP_DEFINITION;
 
 static void end_batch(void *target)
@@ -17,6 +21,13 @@ static void end_batch(void *target)
 	CpuType *cpu = target;
 
 	cpu->cores[0].core.device_accessed = TRUE;
+}
+
+static void stable_read(void *target)
+{
+	CpuType *cpu = target;
+
+	cpu->cores[0].core.stable_read = TRUE;
 }
 
 static Std_ReturnType read_register(MpuAddressRegionType *region, uint32 address, uint32 size, uint32 *value)
@@ -35,6 +46,9 @@ static Std_ReturnType write_register(MpuAddressRegionType *region, uint32 addres
 {
 	const DeviceRegisters *device = (const DeviceRegisters *)region->data;
 
+#ifdef ARM926_TRACE
+	arm926_trace_write(address, size, value);
+#endif
 	return device->ops->write(device->instance, address, size, value) == 0 ? STD_E_OK : STD_E_SEGV;
 }
 
@@ -386,12 +400,16 @@ static const AthrillDeviceTargetOps target_ops = {
 	.console_write = console_write,
 	.console_read = console_read,
 	.end_batch = end_batch,
+	.stable_read = stable_read,
 };
 
 static void destroy(void)
 {
 	TargetDeviceState *device = &virtual_cpu.target_state.device;
 
+#ifdef ARM926_TRACE
+	arm926_trace_finish();
+#endif
 	athrill_device_destroy(device->runtime);
 	device->runtime = NULL;
 	if (device->aintc_node != 0U) {
@@ -436,6 +454,14 @@ void device_init(CpuType *cpu, DeviceClockType *clock)
 {
 	TargetDeviceState *device = &cpu->target_state.device;
 	char *path = NULL;
+	uint32 enabled;
+
+	/* The core has read the explicit settings by the time devices start. */
+	if (cpu->cores[0].core.spin_enabled &&
+		cpuemu_get_devcfg_value("DEVICE_CONFIG_SPIN_HALT", &enabled) != STD_E_OK &&
+		cpuemu_get_devcfg_value("DEVICE_CONFIG_ARM_SPIN_HALT", &enabled) != STD_E_OK) {
+		cpu->halt.spin_halt = TRUE;
+	}
 
 	device->region_ops = region_ops;
 	clock->target_device = device;
@@ -454,9 +480,14 @@ void device_init(CpuType *cpu, DeviceClockType *clock)
 		return;
 	}
 	AthrillMachineDeviceBus bus = athrill_machine_device_bus(athrill_current_thread_machine());
+	AthrillDeviceHostValue tick_skip = { ATHRILL_DEVICE_TICK_SKIP_HOST_VALUE, "1" };
+	enabled = cpu->cores[0].core.spin_enabled;
+	(void)cpuemu_get_devcfg_value(ATHRILL_DEVICE_TICK_SKIP_HOST_VALUE, &enabled);
 	AthrillDeviceBuildOptions options = {
 		.dtb_path = path,
 		.maximum_dtb_size = 16U * 1024U * 1024U,
+		.host_values = &tick_skip,
+		.host_value_count = enabled == 1U,
 		.bus = { bus.ops, bus.bus, bus.machine },
 	};
 	if (athrill_device_build(&options, &target_ops, cpu, &device->runtime) != 0) {
