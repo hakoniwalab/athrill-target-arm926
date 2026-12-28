@@ -15,6 +15,46 @@ and interrupt entries, elapsed clocks and clocks skipped in polling loops.
 The decoder caches instructions by 4 KiB page and checks the memory word
 on every fetch, including when a program rewrites its own code.
 
+## What runs
+
+EV3RT programs, which use the TOPPERS/HRP3 kernel, run unmodified, and the
+memory protection by the MMU works. EV3RT is not included here. You build it
+yourself.
+
+## Download
+
+[The release](https://github.com/hakoniwalab/athrill-target-arm926/releases)
+has the programs for macOS 14 or later on Apple silicon. On Linux,
+[build from source](#build). There is nothing for Windows in this release.
+In an empty directory
+
+```sh
+NAME=athrill3-arm926-v0.1.0-macos-arm64
+URL=https://github.com/hakoniwalab/athrill-target-arm926/releases/download/v0.1.0
+curl -LO "$URL/$NAME.tar.gz"
+curl -LO "$URL/$NAME.tar.gz.sha256"
+shasum -a 256 -c "$NAME.tar.gz.sha256"
+tar xzf "$NAME.tar.gz"
+cd "$NAME"
+bin/athrill3-arm926 -c1 -m memory.txt -d device.txt -t 3000000 hello.elf
+```
+
+The program prints `Hello from ARM926 on Athrill`. `-t` is a limit in clocks.
+The run ends there with exit status 1. To start your own uImage or ELF file,
+use the boot tool, which needs Python 3
+
+```sh
+bin/athrill3-arm926-boot bin/athrill3-arm926 -m memory.txt -d device.txt -t 300000000 uImage
+```
+
+`BUILD-INFO.txt` has the commits and options of the build. The licences are in
+`LICENSE` and `LICENSE.*`.
+
+**macOS Gatekeeper blocks `athrill3-arm926`.** After the first launch attempt,
+open **System Settings > Privacy & Security** and choose **Open Anyway** for
+the blocked program. You can also [build from source](#build).
+[Apple's Gatekeeper instructions](https://support.apple.com/en-us/102445)
+
 ## Build
 
 Place `athrill`, `athrill-arm-common` and `athrill-device` next to this
@@ -228,5 +268,8 @@ from the current instruction address. With alignment checks off, word loads
 rotate and stores discard the low address bits. Halfwords align down to two
 bytes and multiple and doubleword transfers align down to four bytes.
 With SCTLR.A set, misaligned accesses take a data abort.
+
+The EV3 board is compatible with LEGO(R) MINDSTORMS(R) EV3. LEGO is a trademark
+of the LEGO Group, which does not sponsor this.
 
 MIT licence. See [LICENSE](LICENSE) and the Arm notices in generated files.
