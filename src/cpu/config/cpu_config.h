@@ -1,0 +1,11 @@
+#ifndef ATHRILL_ARM926_CPU_CONFIG_H
+#define ATHRILL_ARM926_CPU_CONFIG_H
+
+#include "device_state.h"
+
+#define ATHRILL_TARGET_CPU_CONTEXT
+#define ATHRILL_TARGET_DEVICE_CONTEXT
+#define CPU_CONFIG_CORE_NUM 1
+#define CPU_CONFIG_CORE_ID_0 0
+
+#endif
