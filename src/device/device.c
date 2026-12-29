@@ -4,8 +4,10 @@
 #include "arm_exec.h"
 #include "concrete_executor/target/dbg_target_serial.h"
 #include "cpuemu_ops.h"
+#include "machine/machine_state.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef ARM926_TRACE
 #include "trace.h"
@@ -86,6 +88,126 @@ void device_reset(CpuType *cpu, DeviceClockType *clock)
 void device_supply_clock(DeviceClockType *clock)
 {
 	arm926_device_tree_tick(clock);
+}
+
+static void numbers_state(DeviceNumber *numbers, const AthrillStateIo *io)
+{
+	uint32 count = 0;
+	while (count < DEVICE_NUMBERS_MAX && numbers[count].key[0]) {
+		count++;
+	}
+	uint32 saved = io->value(io->context, "numbers", ATHRILL_STATE_TYPE_U32, &count, DEVICE_NUMBERS_MAX);
+	DeviceNumber checked[DEVICE_NUMBERS_MAX];
+	for (uint32 i = 0; i < saved; i++) {
+		DeviceNumber *number = &checked[i];
+		for (uint32 j = 0; j < sizeof(number->key); j++) {
+			number->key[j] = (char)io->value(io->context, "key", ATHRILL_STATE_TYPE_U8,
+				&numbers[i].key[j], UINT8_MAX);
+		}
+		for (uint32 j = 0; j < sizeof(number->text); j++) {
+			number->text[j] = (char)io->value(io->context, "text", ATHRILL_STATE_TYPE_U8,
+				&numbers[i].text[j], UINT8_MAX);
+		}
+		if (io->mode == ATHRILL_STATE_CHECK) {
+			if (!number->key[0] || !memchr(number->key, 0, sizeof(number->key)) ||
+				!memchr(number->text, 0, sizeof(number->text))) {
+				io->refuse(io->context, "invalid cached setting");
+				continue;
+			}
+			uint32 value;
+			char text[sizeof(number->text)];
+			if (cpuemu_get_devcfg_value(number->key, &value) != STD_E_OK ||
+				snprintf(text, sizeof(text), "%u", value) < 0 || strcmp(number->text, text) ||
+				(numbers[i].key[0] && strcmp(number->key, numbers[i].key))) {
+				io->refuse(io->context, "cached setting differs");
+			}
+			for (uint32 j = 0; j < i; j++) {
+				if (memcmp(checked[j].key, number->key, sizeof(number->key)) == 0) {
+					io->refuse(io->context, "duplicate cached setting");
+				}
+			}
+		}
+	}
+}
+
+void target_cpu_state(const AthrillStateParts *parts)
+{
+	CpuType *cpu = &virtual_cpu;
+	TargetDeviceState *device = &cpu->target_state.device;
+	TargetCoreType *core = &cpu->cores[0].core;
+	if (parts->mode == ATHRILL_STATE_LOADED) {
+		cpu->current_core = &cpu->cores[0];
+		arm926_bind_tlbs(core, &mpu_address_map, &device->bindings, parts);
+		return;
+	}
+	const AthrillStateIo *io = parts->begin(parts->context, "cpu", "", "arm926", 1);
+	if (io) {
+		arm926_core_state(core, &mpu_address_map, &device->bindings, io);
+		numbers_state(device->numbers, io);
+		parts->end(parts->context);
+	}
+}
+
+static void aintc_state(AthrillAintc *c, const AthrillStateIo *io)
+{
+	for (uint32 i = 0; i < 4; i++) {
+		uint32 limit = i == 3 ? 31U : UINT32_MAX;
+		ATHRILL_STATE_U32(io, c, raw[i], limit);
+		ATHRILL_STATE_U32(io, c, enabled[i], limit);
+		ATHRILL_STATE_U32(io, c, levels[i], limit);
+	}
+	for (uint32 i = 0; i < ATHRILL_AINTC_LINES; i++) {
+		ATHRILL_STATE_U8(io, c, channel[i], ATHRILL_AINTC_CHANNELS - 1U);
+	}
+	if (ATHRILL_STATE_U32(io, c, control, 0x1cU) & 3U) {
+		io->refuse(io->context, "invalid AINTC control");
+	}
+	ATHRILL_STATE_U32(io, c, global_enable, 1U);
+	ATHRILL_STATE_U32(io, c, host_enable, 3U);
+	ATHRILL_STATE_U32(io, c, vector_base, UINT32_MAX);
+	ATHRILL_STATE_U32(io, c, vector_size, 255U);
+	ATHRILL_STATE_U32(io, c, vector_null, UINT32_MAX);
+	for (uint32 i = 0; i < 3; i++) {
+		if (ATHRILL_STATE_U32(io, c, nesting[i], 0x800001ffU) & ~0x800001ffU) {
+			io->refuse(io->context, "invalid AINTC nesting");
+		}
+	}
+	for (uint32 i = 0; i < 2; i++) {
+		ATHRILL_STATE_U8(io, c, held[i], 1U);
+		uint32 pending = ATHRILL_STATE_U32(io, c, pending[i], 0x80000000U);
+		uint32 held = ATHRILL_STATE_U32(io, c, held_index[i], 0x80000000U);
+		if ((pending >= ATHRILL_AINTC_LINES && pending != 0x80000000U) ||
+			(held >= ATHRILL_AINTC_LINES && held != 0x80000000U)) {
+			io->refuse(io->context, "invalid AINTC index");
+		}
+		ATHRILL_STATE_U32(io, c, held_vector[i], UINT32_MAX);
+	}
+}
+
+void target_device_state(const AthrillStateParts *parts)
+{
+	TargetDeviceState *device = &virtual_cpu.target_state.device;
+	if (device->aintc_node) {
+		const AthrillStateIo *io = parts->begin(parts->context, "interrupts", "", "ti,cp-intc", 1);
+		if (io) {
+			aintc_state(&device->aintc, io);
+			parts->end(parts->context);
+		}
+	}
+#ifdef ARM926_TRACE
+	const AthrillStateIo *io = parts->begin(parts->context, "trace", "", "arm926", 1);
+	if (io) {
+		Arm926Trace *trace = &device->trace;
+		ATHRILL_STATE_U64(io, trace, hash);
+		ATHRILL_STATE_U64(io, trace, writes);
+		ATHRILL_STATE_U64(io, trace, interrupts);
+		ATHRILL_STATE_U64(io, trace, wait_clocks);
+		parts->end(parts->context);
+	}
+#endif
+	if (device->runtime) {
+		athrill_device_state(device->runtime, parts);
+	}
 }
 
 void device_get_clock(DeviceClockType *clock)

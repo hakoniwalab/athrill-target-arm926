@@ -307,6 +307,7 @@ static void cache(void)
 
 #include "system.h"
 #include "wait.h"
+#include "snapshot.h"
 
 int main(void)
 {
@@ -325,5 +326,6 @@ int main(void)
 	unpredictable();
 	cache();
 	wait_loops();
+	snapshot();
 	return 0;
 }

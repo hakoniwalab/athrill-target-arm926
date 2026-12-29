@@ -1,0 +1,37 @@
+# File, member, reason
+arm_state.c TargetCoreType.core_id ARM926 has only core zero. Reset clears the ID.
+arm_state.c TargetCoreType.state registers saves the ArmV5State members.
+arm_state.c TargetCoreType.instruction_tlb tlb saves each instruction entry.
+arm_state.c TargetCoreType.data_tlb tlb saves each data entry.
+arm_state.c TargetCoreType.wait arm926_core_state saves the Arm926Wait members.
+arm_state.c TargetCoreType.warnings saved as warning for each address in warning_count.
+arm_state.c TargetCoreType.warning_capacity Host allocation size. Load allocates warning_count slots.
+arm_state.c TargetCoreType.exception Cleared before each instruction and handled within that step.
+arm_state.c TargetCoreType.next_pc Set to PC plus four before each instruction. The final PC is in r[15].
+arm_state.c TargetCoreType.pages Decode pages are freed by arm926_clear_cache and rebuilt on demand.
+arm_state.c TargetCoreType.fault Cleared before each instruction. Used for diagnostics in that step.
+arm_state.c TargetCoreType.fault_address Set to the PC before each instruction. Used for diagnostics in that step.
+arm_state.c TargetCoreType.stable_read Temporary flag cleared and restored around each device read.
+arm_state.c Arm926TlbEntry.translation tlb saves the ArmV5Translation members for each valid page.
+arm_state.c Arm926TlbEntry.tags saved as tags with one bit for each access that matches the page.
+arm_state.c Arm926TlbEntry.host saved as region for tagged pages. LOADED adds the physical offset to the new base.
+arm_state.c Arm926TlbBindings.region saved as region for each tagged page by tlb.
+
+device.c TargetDeviceState.cpu_node Node ID assigned when the CPU node is connected.
+device.c TargetDeviceState.aintc_node Node ID assigned when the interrupt controller is connected.
+device.c TargetDeviceState.aintc aintc_state saves the controller in the interrupts part.
+device.c TargetDeviceState.aintc_base Taken from the controller's reg property at connection.
+device.c TargetDeviceState.aintc_token MMIO slot returned by registration at connection.
+device.c TargetDeviceState.failed A device tree failure prevents a save.
+device.c TargetDeviceState.runtime The new device tree owns the runtime. athrill_device_state visits its parts.
+device.c TargetDeviceState.region_ops arm926_host_init installs the MMIO functions.
+device.c TargetDeviceState.registers register_mmio binds each slot during device setup.
+device.c DeviceRegisters.ops Functions supplied by the device at MMIO registration.
+device.c DeviceRegisters.instance Instance supplied by the device at MMIO registration.
+device.c TargetDeviceState.numbers saved as numbers with key and text for each cached setting.
+device.c DeviceNumber.key saved as key for each occupied slot.
+device.c DeviceNumber.text saved as text for each occupied slot.
+device.c TargetDeviceState.machine_index arm926_host_init formats the machine index.
+device.c TargetDeviceState.plugins find_plugins builds the mappings from the new configuration.
+device.c TargetDeviceState.trace The trace part saves the counters when ARM926_TRACE is enabled.
+device.c TargetDeviceState.bindings Temporary region indices for rebinding the TLB on LOADED.
