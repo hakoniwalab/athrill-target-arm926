@@ -403,6 +403,12 @@ void target_console_input_arrived(void)
 	(void)athrill_device_console_arrived(virtual_cpu.target_state.device.runtime, 0U);
 }
 
+static const char *changes_directory(void *target)
+{
+	(void)target;
+	return athrill_machine_changes_directory();
+}
+
 static std_bool restoring(void *target)
 {
 	(void)target;
@@ -429,6 +435,7 @@ const AthrillDeviceTargetOps arm926_target_ops = {
 	.end_batch = end_batch,
 	.stable_read = stable_read,
 	.restoring = restoring,
+	.changes_directory = changes_directory,
 };
 
 void arm926_host_init(CpuType *cpu)
