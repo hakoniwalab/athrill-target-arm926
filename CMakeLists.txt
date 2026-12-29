@@ -20,6 +20,8 @@ set(ATHRILL_ADDRESS_WIDTH 32 CACHE STRING "Athrill bus address width" FORCE)
 set(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ON)
 set(ATHRILL_TARGET_HAS_INITIAL_MPU_MAP ON)
 set(ATHRILL_TARGET_HAS_CONSOLE_INPUT ON)
+set(ATHRILL_TARGET_HAS_STATE ON)
+add_compile_definitions(ATHRILL_TARGET_HAS_STATE)
 include("${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
 # The Devicetree runtime and the device models, without their own tests.
 set(ATHRILL_DEVICE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../athrill-device" CACHE PATH "athrill-device checkout")
@@ -71,6 +73,7 @@ set(ARM926_SOURCES
   src/cpu/decoder/arm_decode.c
   src/cpu/exec/arm_exec.c
   src/cpu/exec/arm_memory.c
+  src/cpu/exec/arm_state.c
   src/cpu/exec/arm_wait.c
   src/cpu/exec/arm_gen.c
   src/device/device.c
@@ -127,7 +130,8 @@ if(BUILD_TESTING)
         --check --common "${ATHRILL_ARM_COMMON_DIR}" "${ATHRILL_INSTRUCTIONS_JSON}")
   endif()
   add_executable(arm926_unit test/unit/arm926.c src/cpu/decoder/arm_decode.c
-    src/cpu/exec/arm_exec.c src/cpu/exec/arm_memory.c src/cpu/exec/arm_wait.c src/cpu/exec/arm_gen.c)
+    src/cpu/exec/arm_exec.c src/cpu/exec/arm_memory.c src/cpu/exec/arm_wait.c src/cpu/exec/arm_gen.c
+    src/cpu/exec/arm_state.c)
   arm926_target(arm926_unit)
   target_compile_options(arm926_unit PRIVATE -Wall -Wextra)
   add_test(NAME unit COMMAND arm926_unit)
@@ -135,6 +139,27 @@ if(BUILD_TESTING)
   set_tests_properties(insn PROPERTIES TIMEOUT 120)
   add_test(NAME system COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run.sh" $<TARGET_FILE:athrill3> system)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  get_target_property(state_includes athrill_arm926_cpu INCLUDE_DIRECTORIES)
+  get_target_property(state_defines athrill_arm926_cpu COMPILE_DEFINITIONS)
+  get_target_property(state_config athrill_arm926_config INTERFACE_COMPILE_DEFINITIONS)
+  list(APPEND state_includes "${CMAKE_CURRENT_SOURCE_DIR}/test/unit")
+  list(APPEND state_defines ${state_config} ATHRILL_TARGET_HAS_STATE ATHRILL_TARGET_BATCH_CLOCKS=8192U
+       ATHRILL_ENABLE_MULTI_INSTANCE ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ARM926_TRACE)
+  list(REMOVE_DUPLICATES state_defines)
+  list(TRANSFORM state_includes PREPEND "-I")
+  list(TRANSFORM state_defines PREPEND "-D")
+  set(state_args
+    --spec "${CMAKE_CURRENT_SOURCE_DIR}/docs" ${state_includes} ${state_defines}
+    --root arm_state.c arm926_core_state TargetCoreType,ArmV5State,Arm926Wait,Arm926TlbEntry,ArmV5Translation,Arm926TlbBindings
+    --root device.c target_cpu_state TargetDeviceState,DeviceNumber,DeviceRegisters
+    --root device.c target_device_state Arm926Trace
+    --root aintc.c athrill_aintc_fields AthrillAintc
+    "${ATHRILL_TARGET_SOURCE_DIR}/cpu/exec/arm_state.c" "${ATHRILL_TARGET_SOURCE_DIR}/device/device.c"
+    "${ATHRILL_DEVICE_DIR}/src/aintc.c")
+  add_test(NAME state-fields COMMAND "${Python3_EXECUTABLE}" -B "${ATHRILL_DEVICE_DIR}/tools/state_fields.py" ${state_args})
+  add_test(NAME state-fields-mutations COMMAND "${Python3_EXECUTABLE}" -B
+    "${ATHRILL_DEVICE_DIR}/tests/test_state_fields.py" ${state_args})
+  set_tests_properties(state-fields state-fields-mutations PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   add_test(NAME test_hako COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_hako.py")
   set(irq_guest "${CMAKE_CURRENT_SOURCE_DIR}/test/irq/irq.elf")
   set(ev3_board "${ATHRILL_DEVICE_DIR}/boards/lego-ev3/ev3.dtb")
@@ -149,6 +174,9 @@ if(BUILD_TESTING)
     $<TARGET_FILE:athrill3> "${ev3_board}" $<TARGET_FILE:athrill_hakoniwa_sensor> $<TARGET_FILE:arm926_test_plugin>)
   if(ATHRILL_ENABLE_MULTI_INSTANCE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME snapshot COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/snapshot/run.py" $<TARGET_FILE:athrill3> "${ev3_board}")
+    set_tests_properties(snapshot PROPERTIES TIMEOUT 180)
     set(machines "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py" $<TARGET_FILE:athrill3>
       --irq "${irq_guest}" "${ev3_board}" --plugin $<TARGET_FILE:arm926_test_plugin>)
     add_test(NAME machines COMMAND ${machines})

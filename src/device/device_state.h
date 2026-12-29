@@ -7,6 +7,7 @@
 #include "mpu_config.h"
 #include "mpu_types.h"
 #include "athrill_machine_thread.h"
+#include "arm_state.h"
 
 struct AthrillDeviceMmioOps;
 struct AthrillDeviceRuntime;
@@ -47,6 +48,7 @@ typedef struct TargetDeviceState {
 	char machine_index[11];
 	char *plugins[ARM926_PLUGINS_MAX];
 	Arm926Trace trace;
+	Arm926TlbBindings bindings;
 } TargetDeviceState;
 
 typedef struct {

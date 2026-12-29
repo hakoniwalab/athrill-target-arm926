@@ -5,6 +5,7 @@
 #include "cpuemu_ops.h"
 #include "mpu.h"
 #include "mpu_ops.h"
+#include "machine/machine_state.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -402,6 +403,18 @@ void target_console_input_arrived(void)
 	(void)athrill_device_console_arrived(virtual_cpu.target_state.device.runtime, 0U);
 }
 
+static const char *changes_directory(void *target)
+{
+	(void)target;
+	return athrill_machine_changes_directory();
+}
+
+static std_bool restoring(void *target)
+{
+	(void)target;
+	return athrill_machine_restoring();
+}
+
 const AthrillDeviceTargetOps arm926_target_ops = {
 	.abi_major = ATHRILL_DEVICE_ABI_MAJOR,
 	.abi_minor = ATHRILL_DEVICE_ABI_MINOR,
@@ -421,6 +434,8 @@ const AthrillDeviceTargetOps arm926_target_ops = {
 	.console_read = console_read,
 	.end_batch = end_batch,
 	.stable_read = stable_read,
+	.restoring = restoring,
+	.changes_directory = changes_directory,
 };
 
 void arm926_host_init(CpuType *cpu)
