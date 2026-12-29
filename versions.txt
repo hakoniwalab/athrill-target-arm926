@@ -2,7 +2,7 @@
 #   athrill-target-arm926  the release of this repository
 #   athrill ... libyaml    the commits that release and main build from
 athrill-target-arm926 v0.1.0
-athrill d5cd84d58bdfded09b1f75a004dabce2e424046e
+athrill f7a97f4e2f377c34f1c6a64f4f9fdcde86a56c31
 athrill-arm-common 83a26b62db01d87c1fea5fba2ca4c30bc0903d7d
-athrill-device d4ff4b17ddbd1f478d35c0ed96ebd67cae3dbe3f
+athrill-device 1a0772e94dd624c3eefc34457a1900d9fdfc1fd6
 libyaml 1ebd83d894d4fc476a23977e85a2164c28aadf6b
