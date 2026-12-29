@@ -173,8 +173,8 @@ if(BUILD_TESTING)
   if(ATHRILL_ENABLE_MULTI_INSTANCE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME snapshot COMMAND "${Python3_EXECUTABLE}" -B
-      "${CMAKE_CURRENT_SOURCE_DIR}/test/snapshot/run.py" $<TARGET_FILE:athrill3>)
-    set_tests_properties(snapshot PROPERTIES TIMEOUT 60)
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/snapshot/run.py" $<TARGET_FILE:athrill3> "${ev3_board}")
+    set_tests_properties(snapshot PROPERTIES TIMEOUT 180)
     set(machines "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py" $<TARGET_FILE:athrill3>
       --irq "${irq_guest}" "${ev3_board}" --plugin $<TARGET_FILE:arm926_test_plugin>)
     add_test(NAME machines COMMAND ${machines})

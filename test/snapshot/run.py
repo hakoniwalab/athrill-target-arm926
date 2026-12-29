@@ -8,19 +8,21 @@ import tempfile
 
 TEST = Path(__file__).resolve().parents[1]
 ATHRILL = Path(sys.argv[1]).resolve()
-BOARD = TEST / "insn"
-CLOCKS_PER_US = 100
+EV3_BOARD = Path(sys.argv[2]).resolve()
+INSN = TEST / "insn"
+IRQ = TEST / "irq"
 
 
 def run(work, guest, end, delay, saves=(), restore=None, refuse=False):
+    board, clocks_per_us = (IRQ, 300) if guest == "irq" else (INSN, 100)
     console = work / "console"
     args = [str(ATHRILL), "--max-delay-usec", str(delay)]
     if restore:
         args += ["--restore", str(restore)]
     for time, directory in saves:
         args += ["--save", f"{time}us:{directory}"]
-    args += ["--machine", "-c1", "-m", str(BOARD / "memory.txt"),
-             "-d", str(BOARD / "device.txt"), "-t", str(end * CLOCKS_PER_US),
+    args += ["--machine", "-c1", "-m", str(board / "memory.txt"),
+             "-d", str(board / "device.txt"), "-t", str(end * clocks_per_us),
              "--console-log", str(console), "--log", str(work / "log"),
              str(TEST / guest / f"{guest}.elf")]
     result = subprocess.run(args, cwd=work, capture_output=True, timeout=55)
@@ -45,14 +47,14 @@ def compare(first, second):
             raise AssertionError(f"{first} and {second} differ in {name}")
 
 
-def spread(work, guest, starts, end):
+def spread(work, guest, starts, end, delay=100):
     # A restored interval ends at the next start. Its second save is inside it.
-    delay = 100
     saves = []
     for start in starts:
         saves += [(start, work / f"at-{start}"), (start + delay, work / f"next-{start}")]
     original = run(work, guest, end, delay, saves)
-    if original != (TEST / guest / f"{guest}.expected").read_bytes():
+    # The program for the EV3 board checks itself.
+    if b"!" in original if guest == "irq" else original != (TEST / guest / f"{guest}.expected").read_bytes():
         raise AssertionError(f"{guest}: uninterrupted console differs")
     prefix = run(work, guest, starts[0], delay)
     offset = len(prefix)
@@ -103,14 +105,17 @@ def consecutive(work):
 
 def main():
     with tempfile.TemporaryDirectory() as directory:
-        for name in ("insn", "system", "consecutive"):
+        for name in ("insn", "system", "irq", "consecutive"):
             work = Path(directory) / name
             work.mkdir()
-            (work / "board.dtb").write_bytes((BOARD / "board.dtb").read_bytes())
+            (work / "board.dtb").write_bytes((INSN / "board.dtb").read_bytes())
+            (work / "ev3.dtb").write_bytes(EV3_BOARD.read_bytes())
             if name == "insn":
                 spread(work, name, list(range(1000, 300000, 10000)), 300000)
             elif name == "system":
                 spread(work, name, list(range(1000, 20000, 2000)), 20000)
+            elif name == "irq":
+                spread(work, name, list(range(5, 335, 10)), 340, 5)
             else:
                 consecutive(work)
 
