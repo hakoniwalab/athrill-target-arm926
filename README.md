@@ -141,6 +141,34 @@ python3 -B tools/generate_aarch32.py --check "$ATHRILL_INSTRUCTIONS_JSON"
 To include the freshness check in CTest, pass
 `-DATHRILL_INSTRUCTIONS_JSON="$ATHRILL_INSTRUCTIONS_JSON"` when configuring.
 
+## Save and go on later
+
+`athrill3 --machine` can save the whole EV3 board while a program runs, and start from there any number of times.
+**This works only for the EV3 board for now, and the file format can change.** From a build with
+`-DATHRILL_ENABLE_MULTI_INSTANCE=ON`:
+
+```sh
+mkdir ../work
+cp ../athrill-device/boards/lego-ev3/ev3.dtb test/irq/irq.elf test/irq/memory.txt test/irq/device.txt ../work
+cd ../work
+athrill3=../athrill-target-arm926/build/athrill3
+```
+
+Save at 60 µs, and at 500 µs to compare. Then go on from 60 µs, save at 500 µs again and compare. The last
+command prints `same`.
+
+```sh
+$athrill3 --max-delay-usec 10 --save 60us:ready --save 500us:first \
+  --machine -c1 -m memory.txt -d device.txt -t 300000 irq.elf
+$athrill3 --max-delay-usec 10 --restore ready --save 500us:second \
+  --machine -c1 -m memory.txt -d device.txt -t 300000 irq.elf
+diff -r first second && echo same
+```
+
+The program has to be an ELF file: the boot tool for uImages does not pass these options on. A snapshot holds the
+memory and the changes to the SD card, so look at what is in it before you give it away.
+[Snapshots](https://github.com/toppers/athrill/blob/master/docs/snapshot.md) in Athrill has all options.
+
 ## Instruction comparison
 
 `test/insn/build.sh` uses the local `athrill-armv8a-toolchain32` Docker
