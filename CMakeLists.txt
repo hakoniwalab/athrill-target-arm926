@@ -152,8 +152,10 @@ if(BUILD_TESTING)
     --spec "${CMAKE_CURRENT_SOURCE_DIR}/docs" ${state_includes} ${state_defines}
     --root arm_state.c arm926_core_state TargetCoreType,ArmV5State,Arm926Wait,Arm926TlbEntry,ArmV5Translation,Arm926TlbBindings
     --root device.c target_cpu_state TargetDeviceState,DeviceNumber,DeviceRegisters
-    --root device.c target_device_state AthrillAintc,Arm926Trace
-    "${ATHRILL_TARGET_SOURCE_DIR}/cpu/exec/arm_state.c" "${ATHRILL_TARGET_SOURCE_DIR}/device/device.c")
+    --root device.c target_device_state Arm926Trace
+    --root aintc.c athrill_aintc_fields AthrillAintc
+    "${ATHRILL_TARGET_SOURCE_DIR}/cpu/exec/arm_state.c" "${ATHRILL_TARGET_SOURCE_DIR}/device/device.c"
+    "${ATHRILL_DEVICE_DIR}/src/aintc.c")
   add_test(NAME state-fields COMMAND "${Python3_EXECUTABLE}" -B "${ATHRILL_DEVICE_DIR}/tools/state_fields.py" ${state_args})
   add_test(NAME state-fields-mutations COMMAND "${Python3_EXECUTABLE}" -B
     "${ATHRILL_DEVICE_DIR}/tests/test_state_fields.py" ${state_args})

@@ -19,7 +19,7 @@ arm_state.c Arm926TlbBindings.region saved as region for each tagged page by tlb
 
 device.c TargetDeviceState.cpu_node Node ID assigned when the CPU node is connected.
 device.c TargetDeviceState.aintc_node Node ID assigned when the interrupt controller is connected.
-device.c TargetDeviceState.aintc aintc_state saves the controller in the interrupts part.
+device.c TargetDeviceState.aintc athrill_aintc_fields saves the controller in the interrupts part.
 device.c TargetDeviceState.aintc_base Taken from the controller's reg property at connection.
 device.c TargetDeviceState.aintc_token MMIO slot returned by registration at connection.
 device.c TargetDeviceState.failed A device tree failure prevents a save.
@@ -35,3 +35,5 @@ device.c TargetDeviceState.machine_index arm926_host_init formats the machine in
 device.c TargetDeviceState.plugins find_plugins builds the mappings from the new configuration.
 device.c TargetDeviceState.trace The trace part saves the counters when ARM926_TRACE is enabled.
 device.c TargetDeviceState.bindings Temporary region indices for rebinding the TLB on LOADED.
+
+aintc.c AthrillAintc.pending Worked out from the saved values after a load.
